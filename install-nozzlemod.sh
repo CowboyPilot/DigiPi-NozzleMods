@@ -26,6 +26,8 @@ REPO_TARBALL="https://github.com/CowboyPilot/DigiPi-NozzleMods/archive/refs/head
 NOZZLE_DIR="/home/pi/NozzleMods"
 BACKUP_DIR="${NOZZLE_DIR}/backup"
 MANIFEST="${BACKUP_DIR}/manifest.txt"   # one installed path per line
+WP_CONF="/etc/wireplumber/wireplumber.conf.d/nozzlemods-softmixer.conf"   # system-wide: read even before rc.local builds ~/.config
+ALSA_DROPIN="/etc/systemd/system/alsa-restore.service.d/nozzlemods.conf"
 
 # Xara (VARA-compatible modem). DigiPi already has the xarafm / xarahf modes and shows their
 # switches once /usr/local/bin/xara exists. Pinned: bump version and checksum together.
@@ -121,9 +123,15 @@ uninstall() {
       sudo rm -f "$dst"; print_success "Removed $dst"
     fi
   done < "$MANIFEST"
+  # folders we made for the WirePlumber setting and the alsa-restore drop-in (only if empty)
+  sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" /etc/wireplumber 2>/dev/null || true
   sudo systemctl daemon-reload
   rm -rf "$BACKUP_DIR"
   print_success "NozzleMods removed."
+  if [[ -d "${NOZZLE_DIR}/radio/profiles" ]]; then
+    print_info "Your profiles are kept in ${NOZZLE_DIR}/radio (used again if you reinstall)."
+    print_info "They hold your passwords: to remove them too, run: sudo remount; rm -rf ${NOZZLE_DIR}"
+  fi
 }
 
 ################################################################################
@@ -187,6 +195,11 @@ install_radio_profiles() {
   install_file "${SCRIPT_DIR}/web/nozzle-radio-row.php" /var/www/html/nozzle-radio-row.php
   install_file "${SCRIPT_DIR}/web/nozzle-mods.js" /var/www/html/nozzle-mods.js
   install_file "${SCRIPT_DIR}/web/nozzle-rigctld.php" /var/www/html/nozzle-rigctld.php
+
+  # Mixer levels belong to the radio profile: WirePlumber (JS8Call) must not reset the card's
+  # mixer, and alsa-restore must not store the live levels at shutdown
+  install_file "${SCRIPT_DIR}/system/alsa-restore-nostore.conf" "$ALSA_DROPIN"
+  install_file "${SCRIPT_DIR}/system/wireplumber-softmixer.conf" "$WP_CONF"
 
   local first_time=0; [[ -f "${radio_dir}/active" ]] || first_time=1
   sudo "${NOZZLE_DIR}/bin/nozzle-radio" init "${templates:-${radio_dir}/templates}" >/dev/null
