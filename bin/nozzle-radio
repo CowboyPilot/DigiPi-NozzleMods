@@ -108,6 +108,7 @@ rigopt_rule() {
   case "$1" in
     rts_state) echo '^(Unset|ON|OFF)$' ;;
     stop_bits) echo '^[0-3]$' ;;
+    commode)   echo '^[01]$' ;;     # AT-D578 COM mode: only in the atd578_rigctld build (dropped otherwise)
     *) return 1 ;;
   esac
 }
@@ -611,9 +612,15 @@ apply_active() {
   fi
 
   # extra rigctld settings, only for a real Hamlib rig (not CM108/GPIO/RTS/DTR PTT)
-  if [[ -n "${RIGOPTS:-}" && "$RIGNUMBER" =~ ^[0-9]+$ ]]; then
-    sed -i "/^ExecStart=.*rigctld/ s|\$| -C $RIGOPTS|" /etc/systemd/system/rigctld.service
-    info "rigctld options: $RIGOPTS"
+  local rigopts="${RIGOPTS:-}"
+  # commode only exists in the AT-D578 rigctld build: the stock rigctld would refuse to start with it
+  if [[ ",$rigopts," == *",commode="* ]] && ! grep -q "^ExecStart=$ATD578_RIGCTLD " /etc/systemd/system/rigctld.service; then
+    rigopts="$(tr ',' '\n' <<< "$rigopts" | { grep -v '^commode=' || true; } | paste -sd, -)"
+    info "warning: rigctld option commode needs the AT-D578 rigctld tweak: left out"
+  fi
+  if [[ -n "$rigopts" && "$RIGNUMBER" =~ ^[0-9]+$ ]]; then
+    sed -i "/^ExecStart=.*rigctld/ s|\$| -C $rigopts|" /etc/systemd/system/rigctld.service
+    info "rigctld options: $rigopts"
   fi
 
   # 5. OLD = NEW afterwards, as DigiPi expects after an Initialize

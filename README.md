@@ -92,6 +92,12 @@ for that radio:
 - Direwolf and Data2G control the radio through rigctld (127.0.0.1:4532) instead of opening it themselves, so
   every app uses the new driver. The Direwolf modes start rigctld when they need it.
 
+By default the driver only keys PTT, like the hand mic, and leaves the radio's display alone. For frequency, VFO
+and clock control as well, add the rigctld option **commode** = 1 (COM mode) to the profile. The radio then shows
+"EXTERNAL CABLE MODE" and its display is locked while connected, and frequency can only be set on Channel A in VFO
+mode (see the [driver notes](https://github.com/CowboyPilot/Hamlib/blob/master/rigs/anytone/README.md)). commode is
+only used together with AT-D578 rigctld.
+
 Other radios and all the apps keep DigiPi's Hamlib 4.7.2. Uninstalling removes the build and puts everything back.
 
 ## Main screen

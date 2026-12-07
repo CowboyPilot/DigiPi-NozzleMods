@@ -93,6 +93,10 @@ $RIG_OPTIONS = [
                   'help'   => 'Holds the serial port RTS line ON or OFF (Unset leaves it alone). Use OFF when RTS keys the radio or upsets CAT.'],
   'stop_bits' => ['values' => '0 to 3, normally 1 or 2',
                   'help'   => 'Serial stop bits. Hamlib default is 1; some radios need 2.'],
+  'commode'   => ['values' => '0 or 1',
+                  'help'   => 'AnyTone AT-D578 only, needs "AT-D578 rigctld" below. 1 = COM mode: frequency, VFO and clock '
+                            . 'control as well as PTT, but the radio shows EXTERNAL CABLE MODE and its display is locked while '
+                            . 'connected. Frequency can only be set on Channel A in VFO mode. 0 (default) = PTT only, no lockout.'],
 ];
 // Radio tweaks: built-in fixes a profile can switch on. Keep in step with apply_tweaks in bin/nozzle-radio.
 $RIG_TWEAKS = [
