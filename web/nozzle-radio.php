@@ -105,6 +105,11 @@ $RIG_TWEAKS = [
   'direwolf_cat_baud' => ['row'   => 'Direwolf',
                           'label' => 'CAT baud for PTT',
                           'help'  => "Adds the baud rate above to Direwolf's PTT RIG line, for radios Direwolf can't key at Hamlib's default speed."],
+  'atd578_rigctld'    => ['row'   => 'Hamlib',
+                          'label' => 'AT-D578 rigctld',
+                          'help'  => "For the AnyTone AT-D578: runs rigctld from the CowboyPilot Hamlib build, with the rewritten AT-D578 "
+                                   . "backend (Hamlib 5.0, installed by NozzleMods next to DigiPi's own 4.7.2). Direwolf and Data2G are "
+                                   . "pointed at rigctld too, so every app controls the radio through it."],
 ];
 // Suggested settings per Hamlib rig number (radio/rig-presets.json)
 $RIG_PRESETS = json_decode(@file_get_contents('/home/pi/NozzleMods/radio/rig-presets.json') ?: '{}', true) ?: [];

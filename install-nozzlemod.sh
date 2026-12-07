@@ -30,6 +30,7 @@ WP_CONF="/etc/wireplumber/wireplumber.conf.d/nozzlemods-softmixer.conf"   # syst
 ALSA_DROPIN="/etc/systemd/system/alsa-restore.service.d/nozzlemods.conf"
 PAT_DROPIN="/etc/systemd/system/pat.service.d/nozzlemods-mail.conf"
 XARA_MODES="xarahf xarafm"   # each gets /etc/systemd/system/<mode>.service.d/nozzlemods-retry.conf
+DIREWOLF_MODES="tnc tnc300b digipeater tracker node winlinkrms"   # each gets .../<mode>.service.d/nozzlemods-rigctld.conf
 
 # Xara (VARA-compatible modem). DigiPi already has the xarafm / xarahf modes and shows their
 # switches once /usr/local/bin/xara exists. Pinned: bump version and checksum together.
@@ -38,6 +39,14 @@ XARA_PKG="xara-${XARA_VERSION}-armv7-unknown-linux-gnueabihf"
 XARA_URL="https://github.com/CowboyPilot/xara/releases/download/v${XARA_VERSION}/${XARA_PKG}.tar.xz"
 XARA_SHA256="61c154be792be3347401d5032490bd20fd7f2a29e98be975b4a53959ae77e06c"
 XARA_BINS="xara xara-keygen xara-monitor"
+
+# AnyTone AT-D578 rigctld: a self-contained (static) build of CowboyPilot/Hamlib with the rewritten
+# AT-D578 backend (Hamlib/Hamlib#2088, not in DigiPi's 4.7.2). Installed next to the stock rigctld,
+# which stays; a radio profile's "AT-D578 rigctld" tweak points rigctld.service at it.
+# Pinned: bump commit and checksum together.
+ATD578_COMMIT="d4dbace2b"
+ATD578_URL="https://github.com/CowboyPilot/Hamlib/releases/download/rigctld-atd578-${ATD578_COMMIT:0:7}/rigctld-atd578-armhf-trixie-${ATD578_COMMIT}.tar.xz"
+ATD578_SHA256="57f6716aaa18ca4461257548dbbe1f3112efbf1bbcf751ba98c8ed091c469acf"
 
 RED='\033[1;31m'; GREEN='\033[1;32m'; YELLOW='\033[1;33m'; BLUE='\033[1;34m'; NC='\033[0m'
 
@@ -129,7 +138,7 @@ uninstall() {
   done < "$MANIFEST"
   # folders we made for the WirePlumber setting and the alsa-restore drop-in (only if empty)
   sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" /etc/wireplumber 2>/dev/null || true
-  local m; for m in $XARA_MODES; do sudo rmdir "/etc/systemd/system/${m}.service.d" 2>/dev/null || true; done
+  local m; for m in $XARA_MODES $DIREWOLF_MODES; do sudo rmdir "/etc/systemd/system/${m}.service.d" 2>/dev/null || true; done
   sudo systemctl daemon-reload
   rm -rf "$BACKUP_DIR"
   print_success "NozzleMods removed."
@@ -296,6 +305,33 @@ install_xara() {
   print_success "Installed Xara ${XARA_VERSION}: Xara FM and Xara HF are now on the main screen"
 }
 
+install_atd578_rigctld() {
+  print_header "AnyTone AT-D578 rigctld"
+  # Direwolf modes start rigctld when a profile sends their PTT through it (see system/direwolf-rigctld.conf)
+  local m
+  for m in $DIREWOLF_MODES; do
+    [[ -f "/etc/systemd/system/${m}.service" ]] || continue
+    install_file "${SCRIPT_DIR}/system/direwolf-rigctld.conf" "/etc/systemd/system/${m}.service.d/nozzlemods-rigctld.conf"
+  done
+  local have; have="$(/usr/local/bin/rigctld-atd578 --version 2>/dev/null | head -1 || true)"
+  if [[ "$have" == *"SHA=${ATD578_COMMIT:0:7}"* ]] && grep -qxF /usr/local/bin/rigctld-atd578 "$MANIFEST" 2>/dev/null; then
+    print_success "AT-D578 rigctld already installed"; return 0
+  fi
+  local tmp; tmp="$(mktemp -d /tmp/atd578.XXXXXX)"
+  print_info "Downloading the AT-D578 rigctld..."
+  if ! curl -fsSL -o "${tmp}/rigctld.tar.xz" "$ATD578_URL"; then
+    rm -rf "$tmp"; print_warning "Couldn't download the AT-D578 rigctld: skipped (run the installer again when online)."; return 0
+  fi
+  if ! echo "${ATD578_SHA256}  ${tmp}/rigctld.tar.xz" | sha256sum -c --quiet - 2>/dev/null; then
+    rm -rf "$tmp"; print_error "AT-D578 rigctld download doesn't match its checksum: skipped."; return 0
+  fi
+  tar -xJf "${tmp}/rigctld.tar.xz" -C "$tmp"
+  install_file "${tmp}/rigctld" /usr/local/bin/rigctld-atd578 755
+  install_file "${tmp}/rigctl"  /usr/local/bin/rigctl-atd578 755
+  rm -rf "$tmp"
+  print_success "Installed the AT-D578 rigctld: turn on \"AT-D578 rigctld\" in an AnyTone radio profile to use it"
+}
+
 main() {
   require_digipi
   local a do_uninstall=0
@@ -314,6 +350,7 @@ main() {
 
   install_radio_profiles
   install_xara
+  install_atd578_rigctld
 
   sudo systemctl daemon-reload
   print_success "Install complete. Open the DigiPi web page and use \"Change profiles\" to set up your station."

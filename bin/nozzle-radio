@@ -96,7 +96,7 @@ validate() {
     BAUDRATE)       re='^[0-9]{3,6}$' ;;
     I2CAUDIO)       re='^[a-z0-9]{1,12}$' ;;
     RIGOPTS)        validate_rigopts "$v"; return 0 ;;
-    TWEAKS)         re='^((audio44100|direwolf_cat_baud)(,|$))*$' ;;
+    TWEAKS)         re='^((audio44100|direwolf_cat_baud|atd578_rigctld)(,|$))*$' ;;
     *) die "unknown setting $k" ;;
   esac
   [[ "$v" =~ $re ]] || die "invalid value for $k: '$v'"
@@ -133,6 +133,11 @@ ASOUNDRC=/home/pi/.asoundrc
 ASOUNDRC_MARK="# NozzleMods: audio44100 radio tweak"
 PW_CONF=/home/pi/config/pipewire/pipewire.conf.d/nozzlemods-44100.conf
 has_tweak() { [[ ",${TWEAKS:-}," == *",$1,"* ]]; }
+# atd578_rigctld: the self-contained rigctld built from CowboyPilot/Hamlib (new AT-D578 backend), installed
+# next to the stock one by install-nozzlemod.sh. Direwolf and Data2G are sent through it.
+ATD578_RIGCTLD=/usr/local/bin/rigctld-atd578
+DW_RIGCTLD_MARK="# NozzleMods: PTT through rigctld (AT-D578 rigctld tweak)"
+DW_RIGCTLD_PTT="PTT RIG 2 localhost:4532"
 
 apply_tweaks() {
   # 44.1 kHz audio: dmix rate, a default PCM resampled to 44100, and ARDOP on those devices
@@ -207,6 +212,28 @@ EOF2
   if has_tweak direwolf_cat_baud && [[ "$RIGNUMBER" =~ ^[0-9]+$ ]]; then
     sed -i "s/^#PTT RIG RIGNUMBER DEVICEFILE[[:space:]]*\$/#PTT RIG RIGNUMBER DEVICEFILE $BAUDRATE/" /home/pi/direwolf*.conf
     info "tweak: Direwolf PTT RIG at $BAUDRATE baud"
+  fi
+
+  # rigctld from the CowboyPilot Hamlib build. Direwolf and Data2G would otherwise open the radio
+  # themselves with DigiPi's Hamlib 4.7.2 (old AT-D578 backend), so they go through rigctld instead.
+  # All three files are templates: switching to a radio without the tweak puts them back.
+  if has_tweak atd578_rigctld && [[ "$RIGNUMBER" =~ ^[0-9]+$ ]]; then
+    if [[ -x "$ATD578_RIGCTLD" ]]; then
+      sed -i "s|^ExecStart=/usr/local/bin/rigctld |ExecStart=$ATD578_RIGCTLD |" /etc/systemd/system/rigctld.service
+      # Direwolf: a PTT line after the stock ones overrides them (the start scripts only fill in those);
+      # its mode starts rigctld first (system/direwolf-rigctld.conf)
+      local dw
+      for dw in /home/pi/direwolf*.conf; do
+        grep -q '^#PTT CM108 DEVICEFILE' "$dw" && ! grep -qxF "$DW_RIGCTLD_MARK" "$dw" || continue
+        sed -i "/^#PTT CM108 DEVICEFILE/a $DW_RIGCTLD_MARK\\n$DW_RIGCTLD_PTT" "$dw"
+      done
+      # Data2G: data2g.sh already starts rigctld for a CAT radio
+      sed -i -e 's|^rig_model=.*|rig_model=2|' -e "s|^rig_device=.*|rig_device=$RIGCTLD_ADDR|" \
+        /home/pi/config/Data2G/data2g.conf
+      info "tweak: AT-D578 rigctld ($("$ATD578_RIGCTLD" --version 2>/dev/null | head -1))"
+    else
+      info "warning: AT-D578 rigctld isn't installed (run the NozzleMods installer again): using the stock rigctld"
+    fi
   fi
 }
 
@@ -292,6 +319,13 @@ cmd_cleanup() {
     [[ -f "$TEMPL/$rel" ]] && copy_into_place "$TEMPL" "$rel"
   done
   sed -i 's/^\(#PTT RIG RIGNUMBER DEVICEFILE\)[[:space:]].*$/\1/' /home/pi/direwolf*.conf 2>/dev/null || true
+  # atd578_rigctld: Direwolf and Data2G back on the radio itself, rigctld back to the stock one
+  sed -i -e "/^$DW_RIGCTLD_MARK\$/{N;d}" /home/pi/direwolf*.conf 2>/dev/null || true
+  if grep -qs '^rig_model=2$' /home/pi/config/Data2G/data2g.conf; then
+    local rn dv; rn="$(sed -n 's/^NEWRIGNUMBER=//p' /home/pi/localize.env)"; dv="$(sed -n 's/^NEWDEVICEFILE=//p' /home/pi/localize.env)"
+    [[ "$rn" =~ ^[0-9]+$ ]] && sed -i -e "s|^rig_model=2\$|rig_model=$rn|" -e "s|^rig_device=$RIGCTLD_ADDR\$|rig_device=/dev/$dv|" \
+      /home/pi/config/Data2G/data2g.conf
+  fi
   TWEAKS="" apply_tweaks                      # removes our ~/.asoundrc and PipeWire setting
   local xc
   for xc in /home/pi/config/xara/xarafm.conf /home/pi/config/xara/xarahf.conf \
@@ -302,6 +336,7 @@ cmd_cleanup() {
   pat_persist_units off
   if [[ -f /etc/systemd/system/rigctld.service ]]; then
     sed -i '/^ExecStart=.*rigctld/ s| -C [^ ]*$||' /etc/systemd/system/rigctld.service
+    sed -i "s|^ExecStart=$ATD578_RIGCTLD |ExecStart=/usr/local/bin/rigctld |" /etc/systemd/system/rigctld.service
     systemctl daemon-reload
     systemctl is-active --quiet rigctld && systemctl restart rigctld || true
   fi

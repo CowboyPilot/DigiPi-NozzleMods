@@ -43,7 +43,8 @@ DigiPi's Initialize page sets up one station and one radio and can't safely be r
   asks for; Xara uses it, and you can pick it in FLDigi's audio settings (leave FLDigi's sample rate on Native).
   Picking a Yaesu FT-710 turns it
   on, along with the CAT baud rate for Direwolf; a Xiegu G90 fills in its
-  rigctld options. Switching to another radio puts the stock files back;
+  rigctld options; an AnyTone AT-D578 turns on **AT-D578 rigctld** (see below). Switching to another radio puts
+  the stock files back;
 - keep **mixer levels** per radio: set them in Audio, then press **Save mixer levels** on the Profiles page.
   They're put back at boot, when the radio is plugged in or turned on, and when you switch to that radio;
 - keep **WSJT-X / JS8Call / FLDigi / flrig settings** per radio: press **Save Configuration** on the main
@@ -76,6 +77,22 @@ VARA registration come from your profiles. Uninstalling removes the binaries.
 > waveform "keying" tables Xara uses, built from a name you choose, so a group of stations using the same
 > name hear only each other. It does not bypass licensing for any copyrighted software. A keying is not
 > encryption either; on amateur bands, publish the keying name you use.
+
+## AnyTone AT-D578 rigctld
+
+DigiPi's Hamlib 4.7.2 has an early AT-D578 driver. The rewritten one (Hamlib/Hamlib#2088) is only in
+Hamlib 5.0, which isn't released yet. The installer adds a self-contained build of it from
+[CowboyPilot/Hamlib](https://github.com/CowboyPilot/Hamlib/releases) as `/usr/local/bin/rigctld-atd578` (and
+`rigctl-atd578`), next to DigiPi's own rigctld, which stays as it is. The download is checked against a pinned
+SHA-256.
+
+Turn on **AT-D578 rigctld** in a radio profile (picking the AnyTone AT-D578, rig 37001, does it for you) and,
+for that radio:
+- rigctld runs the new build;
+- Direwolf and Data2G control the radio through rigctld (127.0.0.1:4532) instead of opening it themselves, so
+  every app uses the new driver. The Direwolf modes start rigctld when they need it.
+
+Other radios and all the apps keep DigiPi's Hamlib 4.7.2. Uninstalling removes the build and puts everything back.
 
 ## Main screen
 

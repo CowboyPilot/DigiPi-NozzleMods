@@ -15,5 +15,12 @@
       "audio44100",
       "direwolf_cat_baud"
     ]
+  },
+  "37001": {
+    "name": "AnyTone AT-D578",
+    "options": {},
+    "tweaks": [
+      "atd578_rigctld"
+    ]
   }
 }
