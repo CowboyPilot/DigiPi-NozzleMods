@@ -100,7 +100,8 @@ $RIG_TWEAKS = [
                           'label' => 'Force 44.1kHz Audio',
                           'help'  => "For USB sound cards that can't run at 48 kHz (the Yaesu FT-710's resets if played at 48 kHz). "
                                    . "Sets ALSA's mixing rate to 44100 Hz, adds a default device that resamples to 44100 Hz (~/.asoundrc), "
-                                   . "points ARDOP, WSJT-X and Xara at it, and sets PipeWire (used by JS8Call) to 44100 Hz."],
+                                   . "points ARDOP and WSJT-X at it, gives Xara a named device held at 44100 Hz (radio44k), "
+                                   . "and sets PipeWire (used by JS8Call) to 44100 Hz."],
   'direwolf_cat_baud' => ['row'   => 'Direwolf',
                           'label' => 'CAT baud for PTT',
                           'help'  => "Adds the baud rate above to Direwolf's PTT RIG line, for radios Direwolf can't key at Hamlib's default speed."],
