@@ -36,16 +36,31 @@ DigiPi's Initialize page sets up one station and one radio and can't safely be r
   run at 48 kHz: it sets ALSA, PipeWire, ARDOP, WSJT-X and JS8Call to 44.1 kHz. Picking a Yaesu FT-710 turns it
   on, along with the CAT baud rate for Direwolf; a Xiegu G90 fills in its
   rigctld options. Switching to another radio puts the stock files back;
-- WSJT-X, JS8Call and FLDigi start out set to use rigctld (Hamlib NET rigctl, 127.0.0.1:4532). They don't
-  start it themselves: use **Start** next to rigctld on the main screen;
-- keep mixer levels and WSJT-X / JS8Call / fldigi / flrig settings per radio: press
-  **Save Configuration** on the main screen and they're stored for the radio in use.
+- keep **mixer levels** per radio: set them in Audio, then press **Save mixer levels** on the Profiles page.
+  They're put back at boot, when the radio is plugged in or turned on, and when you switch to that radio;
+- keep **WSJT-X / JS8Call / FLDigi / flrig settings** per radio: press **Save Configuration** on the main
+  screen and they're stored for the radio in use.
 
 Every switch rebuilds DigiPi's configuration from its original files and runs DigiPi's own
 `localize.sh`, so repeated changes don't pile up. Stop the running mode before switching.
 If you change the audio hat, DigiPi needs a restart.
 
+WSJT-X, JS8Call and FLDigi default to rig control through rigctld (Hamlib NET rigctl, 127.0.0.1:4532), but
+they don't start rigctld themselves. Either start it with the **Start** button next to rigctld on the main
+screen before you open the app, or set the app up to control the radio directly in its own settings (then
+press Save Configuration so that radio keeps it).
+
 Works on a fresh DigiPi or one that's already been initialized (version 2.3-Beta5).
+
+## Main screen
+
+- Each mode's web page link moves onto its switch: while a mode is on, its name becomes the link to its page.
+  The link table underneath keeps only the tools that don't have a switch.
+- **rigctld** status below the links: the running command with Stop and Restart buttons, or Stopped / Failed
+  with a Start button.
+- **Manual Setup Required** appears while WSJT-X, JS8Call or FLDigi is running, as a reminder that they don't
+  start rigctld themselves.
+- A profile box shows the user and radio profiles in use, with a link to change them.
 
 ## Credits
 
