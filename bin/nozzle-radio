@@ -207,7 +207,29 @@ app_rig_defaults() {
                             -e 's|<HAMRIGNAME>[^<]*<|<HAMRIGNAME><|' \
                             -e "s|<HAMRIGDEVICE>[^<]*<|<HAMRIGDEVICE>$RIGCTLD_ADDR<|" \
                             -e 's|<HAMLIBCMDPTT>[^<]*<|<HAMLIBCMDPTT>1<|' "$xml"
+  app_audio_defaults
   return 0
+}
+
+# The radio's sound card name, as /proc/asound/cards lists it: the first USB card, else card 0
+# (DigiPi's own start scripts pick the card the same way). Empty if there's no card (radio off).
+radio_card_name() {
+  local line
+  line="$(grep -E '^ *[0-9]+ \[' /proc/asound/cards 2>/dev/null | grep -i usb | head -1)"
+  [[ -n "$line" ]] || line="$(grep -E '^ *0 \[' /proc/asound/cards 2>/dev/null | head -1)"
+  line="${line#* - }"; line="${line%%,*}"            # "USB-Audio - USB Audio Device" -> "USB Audio Device"
+  printf '%s' "$line" | tr -cd '[:alnum:] ._()-'      # it goes into a sed replacement and an INI value
+}
+
+# Data2G can't open "(system default)" as its input on any card ("could not open audio in: Invalid
+# argument"), so point it at the radio's card. It matches part of the device name; a comma in the value
+# breaks its config. Output stays the system default (so Force 44.1kHz Audio still applies to it).
+app_audio_defaults() {
+  local conf=/home/pi/config/Data2G/data2g.conf card
+  [[ -f "$conf" ]] || return 0
+  card="$(radio_card_name)"
+  [[ -n "$card" ]] || { info "No sound card found: Data2G input left as it is"; return 0; }
+  sed -i "s|^input_device=.*|input_device=$card|" "$conf"
 }
 
 # Mixer levels, kept apart from app settings. /var/lib/alsa/asound.state is what ALSA restores at boot and
