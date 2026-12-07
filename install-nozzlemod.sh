@@ -27,6 +27,14 @@ NOZZLE_DIR="/home/pi/NozzleMods"
 BACKUP_DIR="${NOZZLE_DIR}/backup"
 MANIFEST="${BACKUP_DIR}/manifest.txt"   # one installed path per line
 
+# Xara (VARA-compatible modem). DigiPi already has the xarafm / xarahf modes and shows their
+# switches once /usr/local/bin/xara exists. Pinned: bump version and checksum together.
+XARA_VERSION="1.3.0"
+XARA_PKG="xara-${XARA_VERSION}-armv7-unknown-linux-gnueabihf"
+XARA_URL="https://github.com/CowboyPilot/xara/releases/download/v${XARA_VERSION}/${XARA_PKG}.tar.xz"
+XARA_SHA256="61c154be792be3347401d5032490bd20fd7f2a29e98be975b4a53959ae77e06c"
+XARA_BINS="xara xara-keygen xara-monitor"
+
 RED='\033[1;31m'; GREEN='\033[1;32m'; YELLOW='\033[1;33m'; BLUE='\033[1;34m'; NC='\033[0m'
 
 print_header()  { echo; echo -e "${GREEN}== $1 ==${NC}"; echo; }
@@ -231,6 +239,29 @@ finish() {
   sudo systemctl reboot
 }
 
+install_xara() {
+  print_header "Xara"
+  local have; have="$(/usr/local/bin/xara --version 2>/dev/null | head -1 || true)"
+  if [[ "$have" == "xara ${XARA_VERSION}" ]] && grep -qxF /usr/local/bin/xara "$MANIFEST" 2>/dev/null; then
+    print_success "Xara ${XARA_VERSION} already installed"; return 0
+  fi
+  local tmp; tmp="$(mktemp -d /tmp/xara.XXXXXX)"
+  print_info "Downloading Xara ${XARA_VERSION}..."
+  if ! curl -fsSL -o "${tmp}/xara.tar.xz" "$XARA_URL"; then
+    rm -rf "$tmp"; print_warning "Couldn't download Xara: skipped (run the installer again when online)."; return 0
+  fi
+  if ! echo "${XARA_SHA256}  ${tmp}/xara.tar.xz" | sha256sum -c --quiet - 2>/dev/null; then
+    rm -rf "$tmp"; print_error "Xara download doesn't match its checksum: skipped."; return 0
+  fi
+  tar -xJf "${tmp}/xara.tar.xz" -C "$tmp"
+  local b
+  for b in $XARA_BINS; do
+    install_file "${tmp}/${XARA_PKG}/${b}" "/usr/local/bin/${b}" 755
+  done
+  rm -rf "$tmp"
+  print_success "Installed Xara ${XARA_VERSION}: Xara FM and Xara HF are now on the main screen"
+}
+
 main() {
   require_digipi
   local a do_uninstall=0
@@ -248,6 +279,7 @@ main() {
   mkdir -p "$BACKUP_DIR"; touch "$MANIFEST"
 
   install_radio_profiles
+  install_xara
 
   sudo systemctl daemon-reload
   print_success "Install complete. Open the DigiPi web page and use \"Change profiles\" to set up your station."

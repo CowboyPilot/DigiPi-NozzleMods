@@ -162,6 +162,11 @@ EOF2
     # WSJT-X (ALSA) straight to the card would open it at 48 kHz (the FT-710's chip resets): use default
     [[ -f /home/pi/config/WSJT-X.ini ]] && sed -i -e 's/^SoundInName=.*/SoundInName=default/' \
                                                 -e 's/^SoundOutName=.*/SoundOutName=default/' /home/pi/config/WSJT-X.ini
+    # Xara (alsa backend) on the resampling default device instead of plughw
+    local xc
+    for xc in /home/pi/config/xara/xarafm.conf /home/pi/config/xara/xarahf.conf; do
+      [[ -f "$xc" ]] && sed -i -e 's/^capture = .*/capture = default/' -e 's/^playback = .*/playback = default/' "$xc"
+    done
     # JS8Call goes through PipeWire (started by js8call.sh), which runs at 48 kHz unless told otherwise
     mkdir -p "$(dirname "$PW_CONF")"
     cat > "$PW_CONF" <<EOF2
@@ -237,6 +242,11 @@ cmd_cleanup() {
   done
   sed -i 's/^\(#PTT RIG RIGNUMBER DEVICEFILE\)[[:space:]].*$/\1/' /home/pi/direwolf*.conf 2>/dev/null || true
   TWEAKS="" apply_tweaks                      # removes our ~/.asoundrc and PipeWire setting
+  local xc
+  for xc in /home/pi/config/xara/xarafm.conf /home/pi/config/xara/xarahf.conf \
+            /home/pi/.config/xara/xarafm.conf /home/pi/.config/xara/xarahf.conf; do
+    [[ -f "$xc" ]] && sed -i -e 's/^capture = default$/capture = plughw:0,0/' -e 's/^playback = default$/playback = plughw:0,0/' "$xc"
+  done
   if [[ -f /etc/systemd/system/rigctld.service ]]; then
     sed -i '/^ExecStart=.*rigctld/ s| -C [^ ]*$||' /etc/systemd/system/rigctld.service
     systemctl daemon-reload

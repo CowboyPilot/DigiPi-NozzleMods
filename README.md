@@ -33,7 +33,7 @@ DigiPi's Initialize page sets up one station and one radio and can't safely be r
   resolution up to 2560x1440) and switch between them;
 - keep several **radio profiles** (rig, serial device, baud rate, PTT method, audio hat) and switch between them;
 - switch on built-in fixes for radios that need them. **Force 44.1kHz Audio** is for USB sound cards that can't
-  run at 48 kHz: it sets ALSA, PipeWire, ARDOP, WSJT-X and JS8Call to 44.1 kHz. Picking a Yaesu FT-710 turns it
+  run at 48 kHz: it sets ALSA, PipeWire, ARDOP, WSJT-X, JS8Call and Xara to 44.1 kHz. Picking a Yaesu FT-710 turns it
   on, along with the CAT baud rate for Direwolf; a Xiegu G90 fills in its
   rigctld options. Switching to another radio puts the stock files back;
 - keep **mixer levels** per radio: set them in Audio, then press **Save mixer levels** on the Profiles page.
@@ -51,6 +51,13 @@ screen before you open the app, or set the app up to control the radio directly 
 press Save Configuration so that radio keeps it).
 
 Works on a fresh DigiPi or one that's already been initialized (version 2.3-Beta5).
+
+## Xara
+
+The installer adds [Xara](https://github.com/CowboyPilot/xara) 1.3.0 (a VARA-compatible HF/FM modem):
+`xara`, `xara-keygen` and `xara-monitor` go in `/usr/local/bin`. DigiPi already has the Xara FM and
+Xara HF modes, so their switches appear on the main screen once it's installed. Your callsign, PTT and
+VARA registration come from your profiles. Uninstalling removes the binaries.
 
 ## Main screen
 
