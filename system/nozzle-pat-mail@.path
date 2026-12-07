@@ -1,0 +1,14 @@
+# NozzleMods App Persistence: save Pat mail for callsign %i to the SD card whenever a mailbox
+# folder changes (received, sent, written, archived or deleted). Enabled per user by nozzle-radio.
+[Unit]
+Description=NozzleMods: watch Pat mail for %i
+
+[Path]
+PathChanged=/run/.local/share/pat/mailbox/%i/in
+PathChanged=/run/.local/share/pat/mailbox/%i/out
+PathChanged=/run/.local/share/pat/mailbox/%i/sent
+PathChanged=/run/.local/share/pat/mailbox/%i/archive
+Unit=nozzle-pat-mail-sync.service
+
+[Install]
+WantedBy=multi-user.target

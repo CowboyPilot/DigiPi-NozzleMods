@@ -1,0 +1,16 @@
+# NozzleMods App Persistence: save Pat mail to the SD card when DigiPi shuts down or restarts.
+# Stopped after pat.service (Before= reverses at shutdown), so Pat has written everything.
+[Unit]
+Description=NozzleMods: save Pat mail at shutdown
+After=local-fs.target rc-local.service
+Before=pat.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/home/pi/NozzleMods/bin/nozzle-radio pat-sync
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

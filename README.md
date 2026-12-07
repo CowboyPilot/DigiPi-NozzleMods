@@ -31,6 +31,11 @@ DigiPi's Initialize page sets up one station and one radio and can't safely be r
 - keep several **user profiles** (callsign plus a subtitle such as "QTH" or "Portable, no screen"; passwords,
   grid, location, GPS device, default mode at boot, screen type, VNC desktop size: mobile, large or a custom
   resolution up to 2560x1440) and switch between them;
+- turn on **App Persistence** for a user: DigiPi keeps Pat's mailbox in memory, so mail received, sent or
+  written since the last Save Configuration is lost when it restarts or loses power. With this on, that
+  user's mailbox is copied to the SD card a few seconds after anything changes (received, sent, drafts and
+  outbox, archived, deleted), when Pat is switched off, and when DigiPi shuts down or restarts. A sudden
+  power cut can still lose the last few seconds;
 - keep several **radio profiles** (rig, serial device, baud rate, PTT method, audio hat) and switch between them;
 - switch on built-in fixes for radios that need them. **Force 44.1kHz Audio** is for USB sound cards that can't
   run at 48 kHz: it sets ALSA, PipeWire, ARDOP, WSJT-X, JS8Call and Xara to 44.1 kHz. Picking a Yaesu FT-710 turns it

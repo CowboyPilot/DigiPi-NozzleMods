@@ -1,0 +1,9 @@
+# NozzleMods App Persistence: copy Pat mail from /run to the SD card (does nothing if it's off)
+[Unit]
+Description=NozzleMods: save Pat mail to the SD card
+
+[Service]
+Type=oneshot
+# let Pat finish writing a batch of messages first
+ExecStartPre=/bin/sleep 3
+ExecStart=/home/pi/NozzleMods/bin/nozzle-radio pat-sync

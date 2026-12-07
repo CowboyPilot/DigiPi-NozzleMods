@@ -40,6 +40,7 @@ function user_summary($u) {
   if (!empty($u['VNCSIZE'])) $parts[] = 'VNC ' . $u['VNCSIZE'];
   elseif (!empty($u['BIGVNC'])) $parts[] = 'VNC 1280x1024';
   $parts[] = 'boot: ' . ($MODES[$u['DEFAULTMODE'] ?? 'standby'] ?? $u['DEFAULTMODE']);
+  if (!empty($u['APPPERSIST'])) $parts[] = 'App Persistence';
   return implode(' · ', $parts);
 }
 
@@ -174,6 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $args[] = 'BIGVNC=' . ($vnc === 'large' ? '1' : '');
       $args[] = 'VNCSIZE=' . ($vnc === 'custom' ? $size : '');
       $args[] = 'XARAREGISTERED=' . (isset($_POST['XARAREGISTERED']) ? 'yes' : 'no');
+      $args[] = 'APPPERSIST=' . (isset($_POST['APPPERSIST']) ? '1' : '');
       $msg = nr(array_merge($args, $force), $ok); break;
     case 'user-new':
       $id = trim(nr(['user-new', trim($_POST['call'] ?? '')], $ok));
@@ -490,6 +492,12 @@ nrIface(); nrDev();
   </select>
   <div class="note">Desktop size of the VNC apps (WSJT-X, JS8Call, FLDigi, SSTV). Takes effect the next time one
   starts. Bigger sizes need more CPU: keep Mobile on a Pi Zero 2 W.</div></td></tr>
+<tr><td>App Persistence</td><td><label><input type="checkbox" name="APPPERSIST" <?= !empty($st['APPPERSIST']) ? 'checked' : '' ?>>
+  Save Pat mail to the SD card as it changes</label>
+  <div class="note">DigiPi keeps Pat's mailbox in memory: mail received, sent or written since the last Save
+  Configuration is lost when it restarts or loses power. With this on, this user's mailbox is copied to the SD
+  card a few seconds after anything is received, sent, written (drafts and outbox) or deleted, when Pat is
+  switched off, and when DigiPi shuts down or restarts.</div></td></tr>
 <?php if (file_exists('/usr/local/bin/xara')): ?>
 <tr><td>VARA full speed</td><td><label><input type="checkbox" name="XARAREGISTERED" <?= ($st['XARAREGISTERED'] ?? '') === 'yes' ? 'checked' : '' ?>> I have a VARA registration</label></td></tr>
 <?php else: ?>

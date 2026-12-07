@@ -34,6 +34,7 @@
 #   nozzle-radio levels-save              save the mixer levels for the active radio
 #   nozzle-radio init <templates-dir>     first-time setup (used by the installer)
 #   nozzle-radio cleanup                  undo radio tweaks and rigctld options (used by --uninstall)
+#   nozzle-radio pat-sync                 save Pat mail to the SD card (App Persistence; run by systemd)
 ################################################################################
 
 set -euo pipefail
@@ -49,7 +50,7 @@ CONFIGTXT=/boot/firmware/config.txt
 
 # localize.env variables a user profile supplies
 STATION_KEYS="CALL WLPASS APRSPASS GRID LAT LON GPS NODEPASS DISPLAYTYPE BIGVNC XARAREGISTERED"
-USER_KEYS="CALL SUBTITLE WLPASS APRSPASS GRID LAT LON GPS NODEPASS DEFAULTMODE DISPLAYTYPE BIGVNC VNCSIZE XARAREGISTERED"
+USER_KEYS="CALL SUBTITLE WLPASS APRSPASS GRID LAT LON GPS NODEPASS DEFAULTMODE DISPLAYTYPE BIGVNC VNCSIZE XARAREGISTERED APPPERSIST"
 PROFILE_KEYS="NAME NOTES BANDS INTERFACE RIGNUMBER DEVICEFILE BAUDRATE I2CAUDIO FLRIG RIGOPTS TWEAKS"
 # localize.env variables a radio profile supplies
 RADIO_ENV_KEYS="RIGNUMBER DEVICEFILE BAUDRATE I2CAUDIO FLRIG"
@@ -80,7 +81,7 @@ validate() {
     LAT|LON)        re='^-?[0-9]{1,3}\.[0-9]{1,6}$' ;;
     GPS)            re='^tty[A-Za-z0-9]{1,12}$' ;;
     DISPLAYTYPE)    re='^[a-z0-9]{1,12}$' ;;
-    BIGVNC|FLRIG)   re='^1?$' ;;
+    BIGVNC|FLRIG|APPPERSIST) re='^1?$' ;;
     VNCSIZE)        re='^([0-9]{3,4}x[0-9]{3,4})?$' ;;   # custom VNC size; empty = DigiPi's own (BIGVNC)
     XARAREGISTERED) re='^(yes|no)$' ;;
     NAME)           re='^[^[:cntrl:]]{1,40}$' ;;
@@ -269,6 +270,7 @@ cmd_cleanup() {
             /home/pi/.config/xara/xarafm.conf /home/pi/.config/xara/xarahf.conf; do
     [[ -f "$xc" ]] && sed -i -e 's/^capture = default$/capture = plughw:0,0/' -e 's/^playback = default$/playback = plughw:0,0/' "$xc"
   done
+  pat_persist_units off
   if [[ -f /etc/systemd/system/rigctld.service ]]; then
     sed -i '/^ExecStart=.*rigctld/ s| -C [^ ]*$||' /etc/systemd/system/rigctld.service
     systemctl daemon-reload
@@ -358,6 +360,69 @@ apply_interface_preset() {
 }
 
 ################################################################################
+# App Persistence (user profile APPPERSIST=1): Pat mail is kept in /run (RAM) and only reaches the SD
+# card with Save Configuration. With this on, it is copied to the SD card whenever a mailbox folder
+# changes (systemd path unit per callsign), when Pat stops (pat.service drop-in) and at shutdown.
+# The units are installed by the installer; these turn the path unit on and off.
+################################################################################
+
+PAT_MAIL_RUN=/run/.local/share/pat/mailbox
+PAT_MAIL_SD=/home/pi/local/share/pat/mailbox
+PAT_PATH_UNIT=nozzle-pat-mail     # nozzle-pat-mail@<CALL>.path -> nozzle-pat-mail-sync.service
+
+# one nozzle-radio at a time for anything that remounts / or rewrites configs
+take_lock() {
+  exec 9>/run/nozzle-radio.lock
+  flock -w 120 9 || die "another nozzle-radio is still running"
+}
+
+# pat_persist_units on|off: watch the active user's mailbox, or nothing
+pat_persist_units() {
+  local want="${1:-off}" u call
+  [[ -f "/etc/systemd/system/$PAT_PATH_UNIT@.path" ]] || return 0      # not installed
+  for u in /etc/systemd/system/multi-user.target.wants/"$PAT_PATH_UNIT"@*.path; do
+    [[ -e "$u" || -L "$u" ]] || continue
+    u="$(basename "$u")"
+    [[ "$want" == on && "$u" == "$PAT_PATH_UNIT@${CALL:-}.path" ]] && continue
+    systemctl disable --now "$u" >> "$LOG" 2>&1 || true
+  done
+  if [[ "$want" == on && -n "${CALL:-}" ]]; then
+    call="$PAT_PATH_UNIT@$CALL.path"
+    systemctl enable --now "$call" >> "$LOG" 2>&1 || info "warning: couldn't start $call"
+    pat_sync_now
+    info "App Persistence: Pat mail for $CALL is saved to the SD card as it changes"
+  fi
+}
+
+# copy each callsign's mailbox from /run to the SD card (mirror: moves and deletes too). Only
+# mailboxes that exist in /run with all four folders, so a missing /run copy never empties the SD one.
+# The caller makes / writable (a rebuild already has; cmd_pat_sync does it for systemd).
+pat_sync_now() {
+  [[ -d "$PAT_MAIL_RUN" ]] || return 0
+  local box call
+  for box in "$PAT_MAIL_RUN"/*/; do
+    box="${box%/}"; call="$(basename "$box")"
+    [[ -d "$box/in" && -d "$box/out" && -d "$box/sent" && -d "$box/archive" ]] || continue
+    mkdir -p "$PAT_MAIL_SD/$call"
+    rsync -a --delete "$box/" "$PAT_MAIL_SD/$call/" >> "$LOG" 2>&1 || info "warning: couldn't save Pat mail for $call"
+    chown -R pi:pi "$PAT_MAIL_SD/$call"
+  done
+  return 0
+}
+
+# systemd entry point: only when the active user has App Persistence on
+cmd_pat_sync() {
+  local u; u="$(active_user)"; [[ -n "$u" && -f "$USERS/$u/user.env" ]] || return 0
+  APPPERSIST="$(. "$USERS/$u/user.env"; echo "${APPPERSIST:-}")"
+  [[ "$APPPERSIST" == 1 ]] || return 0
+  [[ -d "$PAT_MAIL_RUN" ]] || return 0
+  take_lock
+  make_writable
+  pat_sync_now
+  restore_readonly
+}
+
+################################################################################
 # Filesystem
 ################################################################################
 
@@ -415,6 +480,7 @@ apply_active() {
   local pdir; pdir="$(profile_dir "$id")"
   [[ -f "$pdir/profile.env" ]] || die "profile '$id' not found"
   require_idle
+  take_lock
 
   load_user
   # shellcheck disable=SC1090,SC1091
@@ -498,7 +564,9 @@ apply_active() {
 
   # 6. the running copies in /run are only built at boot: refresh them now
   local pair
-  for pair in config:.config fldigi:.fldigi local:.local vnc:.vnc flrig:.flrig; do
+  # (not ~/local: nothing of ours is there, and copying it over /run/.local could put sent Pat mail
+  # back in the outbox)
+  for pair in config:.config fldigi:.fldigi vnc:.vnc flrig:.flrig; do
     local from="/home/pi/${pair%%:*}" to; to="$(readlink -f "/home/pi/${pair#*:}" 2>/dev/null || true)"
     [[ -d "$from" && -n "$to" && -d "$to" && "$to" == /run/* ]] || continue
     [[ "$from" -ef "$to" ]] && continue     # some are links straight back to the SD copy
@@ -512,6 +580,7 @@ apply_active() {
     systemctl is-active --quiet gpsd && systemctl restart gpsd || true
   fi
 
+  pat_persist_units "${APPPERSIST:+on}"
   date +%s > "$DATA/applied"; chown pi:pi "$DATA/applied"
   restore_readonly
 
@@ -802,5 +871,6 @@ case "$cmd" in
   levels-save) levels_save ;;
   init)    cmd_init "$@" ;;
   cleanup) cmd_cleanup ;;
+  pat-sync) cmd_pat_sync ;;
   *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

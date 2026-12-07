@@ -28,6 +28,7 @@ BACKUP_DIR="${NOZZLE_DIR}/backup"
 MANIFEST="${BACKUP_DIR}/manifest.txt"   # one installed path per line
 WP_CONF="/etc/wireplumber/wireplumber.conf.d/nozzlemods-softmixer.conf"   # system-wide: read even before rc.local builds ~/.config
 ALSA_DROPIN="/etc/systemd/system/alsa-restore.service.d/nozzlemods.conf"
+PAT_DROPIN="/etc/systemd/system/pat.service.d/nozzlemods-mail.conf"
 
 # Xara (VARA-compatible modem). DigiPi already has the xarafm / xarahf modes and shows their
 # switches once /usr/local/bin/xara exists. Pinned: bump version and checksum together.
@@ -116,6 +117,8 @@ uninstall() {
   if [[ -x "${NOZZLE_DIR}/bin/nozzle-radio" ]]; then
     sudo "${NOZZLE_DIR}/bin/nozzle-radio" cleanup >/dev/null && print_success "Removed radio tweaks and rigctld options"
   fi
+  # App Persistence: the cleanup above turned the mailbox watchers off; this saves once more and stops
+  sudo systemctl disable --now nozzle-pat-mail-shutdown.service >/dev/null 2>&1 || true
   while read -r dst; do
     if [[ -e "${BACKUP_DIR}${dst}" ]]; then
       sudo cp -a "${BACKUP_DIR}${dst}" "$dst"; print_success "Restored $dst"
@@ -124,7 +127,7 @@ uninstall() {
     fi
   done < "$MANIFEST"
   # folders we made for the WirePlumber setting and the alsa-restore drop-in (only if empty)
-  sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" /etc/wireplumber 2>/dev/null || true
+  sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" /etc/wireplumber 2>/dev/null || true
   sudo systemctl daemon-reload
   rm -rf "$BACKUP_DIR"
   print_success "NozzleMods removed."
@@ -200,6 +203,17 @@ install_radio_profiles() {
   # mixer, and alsa-restore must not store the live levels at shutdown
   install_file "${SCRIPT_DIR}/system/alsa-restore-nostore.conf" "$ALSA_DROPIN"
   install_file "${SCRIPT_DIR}/system/wireplumber-softmixer.conf" "$WP_CONF"
+
+  # App Persistence (user profile option): units that save Pat mail to the SD card. They do
+  # nothing until a user turns it on; nozzle-radio enables the mailbox watcher per callsign.
+  local u
+  for u in nozzle-pat-mail@.path nozzle-pat-mail-sync.service nozzle-pat-mail-shutdown.service; do
+    install_file "${SCRIPT_DIR}/system/$u" "/etc/systemd/system/$u"
+  done
+  install_file "${SCRIPT_DIR}/system/pat-mail-save.conf" "$PAT_DROPIN"
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now nozzle-pat-mail-shutdown.service >/dev/null 2>&1 \
+    || print_warning "Couldn't enable the Pat mail shutdown save"
 
   local first_time=0; [[ -f "${radio_dir}/active" ]] || first_time=1
   sudo "${NOZZLE_DIR}/bin/nozzle-radio" init "${templates:-${radio_dir}/templates}" >/dev/null
