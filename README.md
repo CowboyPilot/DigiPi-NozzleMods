@@ -38,7 +38,10 @@ DigiPi's Initialize page sets up one station and one radio and can't safely be r
   power cut can still lose the last few seconds;
 - keep several **radio profiles** (rig, serial device, baud rate, PTT method, audio hat) and switch between them;
 - switch on built-in fixes for radios that need them. **Force 44.1kHz Audio** is for USB sound cards that can't
-  run at 48 kHz: it sets ALSA, PipeWire, ARDOP, WSJT-X, JS8Call and Xara to 44.1 kHz. Picking a Yaesu FT-710 turns it
+  run at 48 kHz: it sets ALSA, PipeWire, ARDOP, WSJT-X, JS8Call and Xara to 44.1 kHz. It also adds a sound device
+  called **radio44k** ("Radio sound card at 44.1 kHz") that holds the radio's card at 44.1 kHz whatever rate an app
+  asks for; Xara uses it, and you can pick it in FLDigi's audio settings (leave FLDigi's sample rate on Native).
+  Picking a Yaesu FT-710 turns it
   on, along with the CAT baud rate for Direwolf; a Xiegu G90 fills in its
   rigctld options. Switching to another radio puts the stock files back;
 - keep **mixer levels** per radio: set them in Audio, then press **Save mixer levels** on the Profiles page.

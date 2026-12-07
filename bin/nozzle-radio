@@ -159,12 +159,16 @@ pcm.!default {
 }
 
 # the radio's card by name, always at 44100 (any rate and format on the app side): for apps that
-# refuse "default", like Xara in radio mode
+# refuse "default", like Xara in radio mode, and to pick in FLDigi / WSJT-X device lists
 pcm.radio44k {
    type plug
    slave {
       pcm "$hwdev"
       rate 44100
+   }
+   hint {
+      show on
+      description "Radio sound card at 44.1 kHz (NozzleMods)"
    }
 }
 EOF2
