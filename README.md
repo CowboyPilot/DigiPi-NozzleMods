@@ -59,6 +59,11 @@ The installer adds [Xara](https://github.com/CowboyPilot/xara) 1.3.0 (a VARA-com
 Xara HF modes, so their switches appear on the main screen once it's installed. Your callsign, PTT and
 VARA registration come from your profiles. Uninstalling removes the binaries.
 
+> **About `xara-keygen`:** it is not a license key generator. It generates encoding table keys: the
+> waveform "keying" tables Xara uses, built from a name you choose, so a group of stations using the same
+> name hear only each other. It does not bypass licensing for any copyrighted software. A keying is not
+> encryption either; on amateur bands, publish the keying name you use.
+
 ## Main screen
 
 - Each mode's web page link moves onto its switch: while a mode is on, its name becomes the link to its page.
