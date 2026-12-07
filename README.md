@@ -66,6 +66,9 @@ settings page are reset when you save or switch a profile.
 
 Works on a fresh DigiPi or one that's already been initialized (version 2.3-Beta5).
 
+Tested on a Raspberry Pi 5, Pi 4, Pi 3B and Pi Zero 2 W. Data2G only runs on a Pi 4 or Pi 5: DigiPi itself
+doesn't start it on slower boards.
+
 ## Xara
 
 The installer adds [Xara](https://github.com/CowboyPilot/xara) 1.3.0 (a VARA-compatible HF/FM modem):
