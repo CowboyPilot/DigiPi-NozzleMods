@@ -46,3 +46,9 @@ Every switch rebuilds DigiPi's configuration from its original files and runs Di
 If you change the audio hat, DigiPi needs a restart.
 
 Works on a fresh DigiPi or one that's already been initialized (version 2.3-Beta5).
+
+## Credits
+
+- **VintageSalads** (DigiPi Discord) for the idea of switching between profiles, and for the profile UI
+  that inspired ours.
+- **KM6LYW** for [DigiPi](https://digipi.org), which all of this builds on.
