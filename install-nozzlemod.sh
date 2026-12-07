@@ -29,6 +29,7 @@ MANIFEST="${BACKUP_DIR}/manifest.txt"   # one installed path per line
 WP_CONF="/etc/wireplumber/wireplumber.conf.d/nozzlemods-softmixer.conf"   # system-wide: read even before rc.local builds ~/.config
 ALSA_DROPIN="/etc/systemd/system/alsa-restore.service.d/nozzlemods.conf"
 PAT_DROPIN="/etc/systemd/system/pat.service.d/nozzlemods-mail.conf"
+XARA_MODES="xarahf xarafm"   # each gets /etc/systemd/system/<mode>.service.d/nozzlemods-retry.conf
 
 # Xara (VARA-compatible modem). DigiPi already has the xarafm / xarahf modes and shows their
 # switches once /usr/local/bin/xara exists. Pinned: bump version and checksum together.
@@ -128,6 +129,7 @@ uninstall() {
   done < "$MANIFEST"
   # folders we made for the WirePlumber setting and the alsa-restore drop-in (only if empty)
   sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" /etc/wireplumber 2>/dev/null || true
+  local m; for m in $XARA_MODES; do sudo rmdir "/etc/systemd/system/${m}.service.d" 2>/dev/null || true; done
   sudo systemctl daemon-reload
   rm -rf "$BACKUP_DIR"
   print_success "NozzleMods removed."
@@ -268,6 +270,11 @@ finish() {
 
 install_xara() {
   print_header "Xara"
+  # retry a start that races rigctld (see system/xara-retry.conf)
+  local m
+  for m in $XARA_MODES; do
+    install_file "${SCRIPT_DIR}/system/xara-retry.conf" "/etc/systemd/system/${m}.service.d/nozzlemods-retry.conf"
+  done
   local have; have="$(/usr/local/bin/xara --version 2>/dev/null | head -1 || true)"
   if [[ "$have" == "xara ${XARA_VERSION}" ]] && grep -qxF /usr/local/bin/xara "$MANIFEST" 2>/dev/null; then
     print_success "Xara ${XARA_VERSION} already installed"; return 0
