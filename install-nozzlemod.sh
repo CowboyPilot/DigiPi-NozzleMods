@@ -5,8 +5,12 @@
 # Adds extra features on top of a stock DigiPi install.
 #
 # Usage (on the DigiPi, as user pi):
+#   curl -fsSL https://raw.githubusercontent.com/CowboyPilot/DigiPi-NozzleMods/main/install-nozzlemod.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/CowboyPilot/DigiPi-NozzleMods/main/install-nozzlemod.sh | bash -s -- --uninstall
+# or from a copy of the repo:
 #   ./install-nozzlemod.sh            install / update
 #   ./install-nozzlemod.sh --uninstall restore every file this script replaced
+#   add --no-reboot to skip the reboot at the end
 #
 # DigiPi notes:
 #   - The root filesystem is read-only by default. We run `sudo remount` to
@@ -17,7 +21,8 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
+REPO_TARBALL="https://github.com/CowboyPilot/DigiPi-NozzleMods/archive/refs/heads/${NOZZLE_BRANCH:-main}.tar.gz"
 NOZZLE_DIR="/home/pi/NozzleMods"
 BACKUP_DIR="${NOZZLE_DIR}/backup"
 MANIFEST="${BACKUP_DIR}/manifest.txt"   # one installed path per line
@@ -110,7 +115,7 @@ uninstall() {
   done < "$MANIFEST"
   sudo systemctl daemon-reload
   rm -rf "$BACKUP_DIR"
-  print_success "Done. Reboot to return the filesystem to read-only."
+  print_success "NozzleMods removed."
 }
 
 ################################################################################
@@ -199,9 +204,44 @@ install_radio_profiles() {
 # Main
 ################################################################################
 
+# Piped from curl: the rest of the repo isn't here. Fetch it into /tmp (RAM on DigiPi, so
+# nothing is written to the read-only SD card), run the installer from there, clean up.
+bootstrap() {
+  [[ -f "${SCRIPT_DIR}/bin/nozzle-radio" ]] && return 0
+  if [[ -n "${NOZZLE_BOOTSTRAPPED:-}" ]]; then print_error "The downloaded copy is incomplete."; exit 1; fi
+  local tmp rc=0
+  tmp="$(mktemp -d /tmp/nozzlemods.XXXXXX)"
+  print_info "Downloading NozzleMods (${NOZZLE_BRANCH:-main})..."
+  if ! curl -fsSL "$REPO_TARBALL" | tar -xz -C "$tmp" --strip-components=1; then
+    rm -rf "$tmp"; print_error "Download failed: is the DigiPi online?"; exit 1
+  fi
+  NOZZLE_BOOTSTRAPPED=1 bash "${tmp}/install-nozzlemod.sh" "$@" </dev/null || rc=$?
+  rm -rf "$tmp"
+  exit "$rc"
+}
+
+# Reboot at the end: it returns the filesystem to read-only and starts everything fresh
+REBOOT=1
+finish() {
+  if [[ $REBOOT -eq 0 ]]; then
+    print_warning "Not rebooting (--no-reboot). Reboot to return the filesystem to read-only."; return 0
+  fi
+  print_info "Rebooting in 10 seconds to finish (Ctrl-C to reboot later yourself)..."
+  sleep 10
+  sudo systemctl reboot
+}
+
 main() {
   require_digipi
-  if [[ "${1:-}" == "--uninstall" ]]; then uninstall; exit 0; fi
+  local a do_uninstall=0
+  for a in "$@"; do
+    case "$a" in
+      --uninstall) do_uninstall=1 ;;
+      --no-reboot) REBOOT=0 ;;
+      *) print_error "Unknown option: $a"; exit 1 ;;
+    esac
+  done
+  if [[ $do_uninstall -eq 1 ]]; then uninstall; finish; exit 0; fi
 
   print_header "NozzleMods for DigiPi"
   make_writable
@@ -210,7 +250,9 @@ main() {
   install_radio_profiles
 
   sudo systemctl daemon-reload
-  print_success "Install complete. Reboot to return the filesystem to read-only."
+  print_success "Install complete. Open the DigiPi web page and use \"Change profiles\" to set up your station."
+  finish
 }
 
+bootstrap "$@"
 main "$@"

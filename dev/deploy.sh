@@ -12,4 +12,4 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ssh "$DIGIPI" 'findmnt -no OPTIONS / | grep -qw ro && sudo remount >/dev/null || true'
 rsync -az --delete --exclude .DS_Store --exclude .git "$HERE/" "$DIGIPI:NozzleMods-src/"
 [[ "${1:-}" == "--sync-only" ]] && exit 0
-ssh -t "$DIGIPI" "cd ~/NozzleMods-src && bash install-nozzlemod.sh ${1:-}"
+ssh -t "$DIGIPI" "cd ~/NozzleMods-src && bash install-nozzlemod.sh --no-reboot ${1:-}"

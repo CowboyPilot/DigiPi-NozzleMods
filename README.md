@@ -4,14 +4,24 @@ Add-ons for [KM6LYW's DigiPi](https://digipi.org). Tested on DigiPi 2.3-Beta5.
 
 ## Install
 
-On the DigiPi, as user `pi`:
+On the DigiPi, open a terminal as user `pi` (SSH, or the Shell link on the DigiPi web page) and paste:
 
 ```bash
-./install-nozzlemod.sh
+curl -fsSL https://raw.githubusercontent.com/CowboyPilot/DigiPi-NozzleMods/main/install-nozzlemod.sh | bash
 ```
 
-Remove with `./install-nozzlemod.sh --uninstall`. That restores every DigiPi file the installer changed;
-your radio profiles stay in `~/NozzleMods/radio`.
+The installer makes the filesystem writable (`sudo remount`) itself, backs up every DigiPi file before changing
+it, and reboots at the end, which returns the filesystem to read-only. Stop any running mode first. Run the same
+line again later to update.
+
+To remove NozzleMods:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CowboyPilot/DigiPi-NozzleMods/main/install-nozzlemod.sh | bash -s -- --uninstall
+```
+
+That restores every DigiPi file the installer changed and undoes the radio tweaks; your profiles stay in
+`~/NozzleMods/radio`. Add `--no-reboot` to either command to reboot later yourself.
 
 ## User and radio profiles
 
