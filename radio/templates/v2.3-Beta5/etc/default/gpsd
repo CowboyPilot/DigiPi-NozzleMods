@@ -1,0 +1,19 @@
+# Devices gpsd should collect to at boot time.
+# They need to be read/writeable, either by user gpsd or the group dialout.
+
+DEVICES="/dev/ttyACM1"
+
+# Icom705
+#DEVICES="/dev/ttyACM1"
+
+# DigiPi Hat
+#DEVICES="/dev/ttyUSB1"
+
+# Generic GPS Dongle
+#DEVICES="/dev/ttyACM0"
+
+# Other options you want to pass to gpsd
+GPSD_OPTIONS="-n -b"
+
+# Automatically hot add/remove USB GPS devices via gpsdctl
+USBAUTO="false"

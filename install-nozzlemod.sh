@@ -1,0 +1,216 @@
+#!/bin/bash
+################################################################################
+# NozzleMods Installer for DigiPi (KM6LYW)
+#
+# Adds extra features on top of a stock DigiPi install.
+#
+# Usage (on the DigiPi, as user pi):
+#   ./install-nozzlemod.sh            install / update
+#   ./install-nozzlemod.sh --uninstall restore every file this script replaced
+#
+# DigiPi notes:
+#   - The root filesystem is read-only by default. We run `sudo remount` to
+#     make it writable; a reboot returns it to read-only.
+#   - Every system file we overwrite is backed up first to $BACKUP_DIR, so
+#     --uninstall can put the stock file back.
+################################################################################
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NOZZLE_DIR="/home/pi/NozzleMods"
+BACKUP_DIR="${NOZZLE_DIR}/backup"
+MANIFEST="${BACKUP_DIR}/manifest.txt"   # one installed path per line
+
+RED='\033[1;31m'; GREEN='\033[1;32m'; YELLOW='\033[1;33m'; BLUE='\033[1;34m'; NC='\033[0m'
+
+print_header()  { echo; echo -e "${GREEN}== $1 ==${NC}"; echo; }
+print_success() { echo -e "${GREEN}✓ $1${NC}"; }
+print_error()   { echo -e "${RED}✗ $1${NC}"; }
+print_warning() { echo -e "${YELLOW}! $1${NC}"; }
+print_info()    { echo -e "${BLUE}→ $1${NC}"; }
+
+################################################################################
+# Checks
+################################################################################
+
+require_digipi() {
+  if [[ "$(id -un)" != "pi" ]]; then
+    print_error "Run this as user pi (not root)."; exit 1
+  fi
+  if [[ ! -f /home/pi/localize.env || ! -d /var/www/html ]]; then
+    print_error "This does not look like a DigiPi install."; exit 1
+  fi
+}
+
+make_writable() {
+  if findmnt -no OPTIONS / | grep -qw ro; then
+    print_info "Making the filesystem writable (sudo remount)"
+    sudo remount >/dev/null
+  fi
+}
+
+################################################################################
+# Install helpers: back up a stock file once, then put ours in place
+################################################################################
+
+# install_file <source in repo> <destination> [mode]
+install_file() {
+  local src="$1" dst="$2" mode="${3:-644}"
+  local backup="${BACKUP_DIR}${dst}"
+  if [[ -e "$dst" && ! -e "$backup" ]] && ! grep -qxF "$dst" "$MANIFEST" 2>/dev/null; then
+    mkdir -p "$(dirname "$backup")"
+    sudo cp -a "$dst" "$backup"
+  fi
+  sudo install -D -m "$mode" "$src" "$dst"
+  grep -qxF "$dst" "$MANIFEST" 2>/dev/null || echo "$dst" >> "$MANIFEST"
+}
+
+# backup_once <destination>: keep the stock copy of a DigiPi file we're about to change
+backup_once() {
+  local dst="$1" backup="${BACKUP_DIR}$1"
+  if [[ -e "$dst" && ! -e "$backup" ]] && ! grep -qxF "$dst" "$MANIFEST" 2>/dev/null; then
+    mkdir -p "$(dirname "$backup")"
+    sudo cp -a "$dst" "$backup"
+  fi
+  grep -qxF "$dst" "$MANIFEST" 2>/dev/null || echo "$dst" >> "$MANIFEST"
+}
+
+# insert_before <file> <anchor regex> <line> : add one line above the first anchor match,
+# once (the line itself is the marker). Fails if the anchor isn't there.
+insert_before() {
+  local f="$1" anchor="$2" line="$3"
+  sudo grep -qxF "$line" "$f" && return 0
+  sudo grep -qE "$anchor" "$f" || { print_error "Can't find where to hook into $f"; return 1; }
+  backup_once "$f"
+  local tmp; tmp="$(mktemp)"
+  # pass via ENVIRON: awk -v would eat the backslashes in the regex
+  A="$anchor" L="$line" awk '!done && $0 ~ ENVIRON["A"] {print ENVIRON["L"]; done=1} {print}' "$f" > "$tmp"
+  sudo cp "$tmp" "$f"; rm -f "$tmp"
+}
+
+digipi_version() {
+  grep -o -- '-s "v[^"]*"' /etc/rc.local 2>/dev/null | head -1 | sed 's/-s "\(.*\)"/\1/'
+}
+
+uninstall() {
+  print_header "Removing NozzleMods"
+  make_writable
+  [[ -f "$MANIFEST" ]] || { print_warning "Nothing installed."; exit 0; }
+  # radio tweaks and rigctld options live in DigiPi's own files, outside the manifest
+  if [[ -x "${NOZZLE_DIR}/bin/nozzle-radio" ]]; then
+    sudo "${NOZZLE_DIR}/bin/nozzle-radio" cleanup >/dev/null && print_success "Removed radio tweaks and rigctld options"
+  fi
+  while read -r dst; do
+    if [[ -e "${BACKUP_DIR}${dst}" ]]; then
+      sudo cp -a "${BACKUP_DIR}${dst}" "$dst"; print_success "Restored $dst"
+    else
+      sudo rm -f "$dst"; print_success "Removed $dst"
+    fi
+  done < "$MANIFEST"
+  sudo systemctl daemon-reload
+  rm -rf "$BACKUP_DIR"
+  print_success "Done. Reboot to return the filesystem to read-only."
+}
+
+################################################################################
+# Features (one function per feature, called from main)
+################################################################################
+
+install_radio_profiles() {
+  print_header "Radio profiles"
+  local radio_dir="${NOZZLE_DIR}/radio" templates=""
+
+  # nozzle-radio needs a stock copy of every file localize.sh edits.
+  if [[ -d "${radio_dir}/templates" ]]; then
+    print_info "Keeping existing stock templates"
+  elif [[ -d "${SCRIPT_DIR}/radio/templates/$(digipi_version)" && -n "$(digipi_version)" ]]; then
+    # A version we ship stock files for: use them even if not initialized, so radio fixes
+    # someone already made by hand (alsa.conf, ardop.sh...) don't become the "stock" copy
+    templates="${SCRIPT_DIR}/radio/templates/$(digipi_version)"
+    print_success "Using stock config files for DigiPi $(digipi_version)"
+  elif [[ ! -f /var/cache/digipi/localized.txt ]]; then
+    # Not initialized yet: the live files are stock, copy them
+    templates="$(mktemp -d)"
+    local rel
+    while IFS= read -r rel; do
+      [[ -z "$rel" || "$rel" == \#* ]] && continue
+      [[ -e "/$rel" ]] || { print_warning "Stock file missing: /$rel"; continue; }
+      mkdir -p "${templates}/$(dirname "$rel")"
+      sudo cp -a "/$rel" "${templates}/$rel"
+    done < "${SCRIPT_DIR}/radio/template-files.txt"
+    print_success "Copied stock config files from this DigiPi"
+  else
+    # Already initialized: use the stock files shipped for this DigiPi version
+    local ver; ver="$(digipi_version)"
+    templates="${SCRIPT_DIR}/radio/templates/${ver}"
+    if [[ -z "$ver" || ! -d "$templates" ]]; then
+      print_error "This DigiPi was already initialized and I have no stock files for version '${ver:-unknown}'."
+      print_error "Radio profiles need either a fresh (not yet initialized) DigiPi or a supported version."
+      return 1
+    fi
+    print_success "Using stock config files for DigiPi ${ver}"
+  fi
+
+  # Older installs: add template files that were added to the list since
+  if [[ -d "${radio_dir}/templates" ]]; then
+    local ver; ver="$(digipi_version)"
+    local rel src
+    while IFS= read -r rel; do
+      [[ -z "$rel" || "$rel" == \#* || -e "${radio_dir}/templates/$rel" ]] && continue
+      src="${SCRIPT_DIR}/radio/templates/${ver}/$rel"
+      [[ -e "$src" ]] || src="/$rel"     # not bundled: assume the live file is still stock
+      [[ -e "$src" ]] || { print_warning "Stock file missing: /$rel"; continue; }
+      sudo mkdir -p "${radio_dir}/templates/$(dirname "$rel")"
+      sudo cp -a "$src" "${radio_dir}/templates/$rel"
+      print_success "Added stock template /$rel"
+    done < "${SCRIPT_DIR}/radio/template-files.txt"
+    sudo chown -R pi:pi "${radio_dir}/templates"
+  fi
+
+  install_file "${SCRIPT_DIR}/bin/nozzle-radio" "${NOZZLE_DIR}/bin/nozzle-radio" 755
+  install_file "${SCRIPT_DIR}/web/nozzle-radio.php" /var/www/html/nozzle-radio.php
+  install_file "${SCRIPT_DIR}/radio/rig-presets.json" "${NOZZLE_DIR}/radio/rig-presets.json"
+  install_file "${SCRIPT_DIR}/web/nozzle-radio-row.php" /var/www/html/nozzle-radio-row.php
+  install_file "${SCRIPT_DIR}/web/nozzle-mods.js" /var/www/html/nozzle-mods.js
+  install_file "${SCRIPT_DIR}/web/nozzle-rigctld.php" /var/www/html/nozzle-rigctld.php
+
+  local first_time=0; [[ -f "${radio_dir}/active" ]] || first_time=1
+  sudo "${NOZZLE_DIR}/bin/nozzle-radio" init "${templates:-${radio_dir}/templates}" >/dev/null
+  [[ -n "$templates" && "$templates" == /tmp/* ]] && sudo rm -rf "$templates"
+  print_success "Profiles ready in ${radio_dir}"
+  if [[ $first_time -eq 1 && -f /var/cache/digipi/localized.txt ]]; then
+    print_info "Your current DigiPi settings were imported as a user and a radio profile."
+    print_info "Radio tweaks and app defaults take effect the next time you save or switch a profile."
+  fi
+
+  # "Radio: <name>" row on the main screen, just above the Initialize link block
+  insert_before /var/www/html/index.php 'if \(!file_exists\("/var/cache/digipi/localized.txt"\)\)' \
+    "  @include 'nozzle-radio-row.php';  // NozzleMods"
+  print_success "Added the Radio link to the main screen"
+
+  # Save Configuration also stores the radio's app settings and mixer levels
+  insert_before /home/pi/saveconfigs.sh '^echo "Reboot to make filesystem' \
+    '[ -x /home/pi/NozzleMods/bin/nozzle-radio ] && sudo /home/pi/NozzleMods/bin/nozzle-radio capture  # NozzleMods'
+  print_success "Hooked Save Configuration"
+}
+
+################################################################################
+# Main
+################################################################################
+
+main() {
+  require_digipi
+  if [[ "${1:-}" == "--uninstall" ]]; then uninstall; exit 0; fi
+
+  print_header "NozzleMods for DigiPi"
+  make_writable
+  mkdir -p "$BACKUP_DIR"; touch "$MANIFEST"
+
+  install_radio_profiles
+
+  sudo systemctl daemon-reload
+  print_success "Install complete. Reboot to return the filesystem to read-only."
+}
+
+main "$@"

@@ -1,0 +1,4 @@
+.DS_Store
+# device snapshots contain Wi-Fi passwords: never commit
+snapshots/
+*.tar.gz

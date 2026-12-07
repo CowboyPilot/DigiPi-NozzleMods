@@ -1,0 +1,42 @@
+# Files DigiPi's localize.sh edits in place (paths relative to /).
+# nozzle-radio keeps an untouched copy of each and restores it before every
+# localize run, so localize.sh always starts from the stock placeholder values.
+# /boot/firmware/config.txt is handled separately (only its I2C-audio lines).
+# alsa.conf and ardop.sh aren't touched by localize.sh, only by radio tweaks.
+etc/ax25/ax25d.conf
+etc/ax25/axports
+etc/ax25/nrports
+etc/ax25/uronode.conf
+etc/ax25/uronode.perms
+etc/default/gpsd
+etc/systemd/system/rigctld.service
+etc/tightvncserver.conf
+home/pi/localize.env
+home/pi/direwolf.digipeater.conf
+home/pi/direwolf.node.conf
+home/pi/direwolf.node.sh
+home/pi/direwolf.tnc.conf
+home/pi/direwolf.tnc.bt.conf
+home/pi/direwolf.tnc300b.conf
+home/pi/direwolf.tracker.conf
+home/pi/direwolf.winlink.conf
+home/pi/config/Data2G/data2g.conf
+home/pi/config/JS8Call.ini
+home/pi/config/LinPac/macro/init.mac
+home/pi/config/Ragtime.conf
+home/pi/config/WSJT-X.ini
+home/pi/config/aprsd/aprsd.conf
+home/pi/config/direwolf-dashboard/config.yaml
+home/pi/config/mercury/mercury.ini
+home/pi/config/modem73/settings
+home/pi/config/pat/config.json
+home/pi/config/xara/xarafm.conf
+home/pi/config/xara/xarahf.conf
+home/pi/fldigi/fldigi_def.xml
+home/pi/vnc/xstartup
+usr/local/etc/rmsgw/banner
+usr/local/etc/rmsgw/channels.xml
+usr/local/etc/rmsgw/gateway.conf
+usr/local/etc/rmsgw/sysop.xml
+usr/share/alsa/alsa.conf
+home/pi/ardop.sh

@@ -1,0 +1,19 @@
+{
+  "_about": "Suggested settings filled in when a rig model is picked on the Radio page. Keys are Hamlib rig numbers. 'options' are rigctld -C settings (see RIG_OPTIONS in web/nozzle-radio.php), 'tweaks' are radio tweaks (RIG_TWEAKS), 'baud' is optional.",
+  "3088": {
+    "name": "Xiegu G90",
+    "options": {
+      "rts_state": "OFF",
+      "stop_bits": "2"
+    }
+  },
+  "1049": {
+    "name": "Yaesu FT-710",
+    "baud": "38400",
+    "options": {},
+    "tweaks": [
+      "audio44100",
+      "direwolf_cat_baud"
+    ]
+  }
+}

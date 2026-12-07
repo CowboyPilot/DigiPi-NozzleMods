@@ -1,0 +1,774 @@
+#!/bin/bash
+################################################################################
+# nozzle-radio — user and radio profiles for DigiPi (part of NozzleMods)
+#
+# DigiPi's localize.sh edits ~35 config files in place, replacing OLD values
+# with NEW ones. It only works reliably on untouched files, so we keep a stock
+# copy of every file it edits (templates/) and rebuild from those each time:
+#
+#   stock templates -> saved app settings of the radio -> localize.sh
+#   (values from the active user profile + the active radio profile)
+#
+# Data lives in /home/pi/NozzleMods/radio:
+#   templates/<path>             stock copies of the files localize.sh edits
+#   users/<id>/user.env          one user: callsign, passwords, grid, location,
+#                                GPS, screen, default mode
+#   active-user                  id of the user profile in use
+#   profiles/<id>/profile.env    one radio: rig, device, baud, PTT, audio hat
+#   profiles/<id>/state/<path>   that radio's app settings and mixer levels
+#   active                       id of the radio profile in use
+#
+# Must run as root (the web page calls it through sudo).
+#
+#   nozzle-radio json                     state for the web page
+#   nozzle-radio use <id> [--force]       switch to a profile
+#   nozzle-radio apply [--force]          rebuild the active profile
+#   nozzle-radio new <name> [<from-id>]   copy a profile (default: the active one)
+#   nozzle-radio set <id> KEY=VALUE...    edit a profile (rebuilds if active)
+#   nozzle-radio delete <id>
+#   nozzle-radio user-use <id> [--force]  switch to a user profile
+#   nozzle-radio user-new <CALL> [<from>] copy a user profile (default: the active one)
+#   nozzle-radio user-set <id> KEY=VALUE... edit a user profile (rebuilds if active)
+#   nozzle-radio user-delete <id>
+#   nozzle-radio capture                  save the active radio's app settings (Save Configuration hook)
+#   nozzle-radio levels-save              save the mixer levels for the active radio
+#   nozzle-radio init <templates-dir>     first-time setup (used by the installer)
+#   nozzle-radio cleanup                  undo radio tweaks and rigctld options (used by --uninstall)
+################################################################################
+
+set -euo pipefail
+umask 022
+
+DATA=/home/pi/NozzleMods/radio
+TEMPL="$DATA/templates"
+PROFILES="$DATA/profiles"
+USERS="$DATA/users"
+BOOTUNIT=/etc/systemd/system/digipi-boot.service
+LOG=/run/nozzle-radio.log
+CONFIGTXT=/boot/firmware/config.txt
+
+# localize.env variables a user profile supplies
+STATION_KEYS="CALL WLPASS APRSPASS GRID LAT LON GPS NODEPASS DISPLAYTYPE BIGVNC XARAREGISTERED"
+USER_KEYS="CALL SUBTITLE WLPASS APRSPASS GRID LAT LON GPS NODEPASS DEFAULTMODE DISPLAYTYPE BIGVNC VNCSIZE XARAREGISTERED"
+PROFILE_KEYS="NAME NOTES BANDS INTERFACE RIGNUMBER DEVICEFILE BAUDRATE I2CAUDIO FLRIG RIGOPTS TWEAKS"
+# localize.env variables a radio profile supplies
+RADIO_ENV_KEYS="RIGNUMBER DEVICEFILE BAUDRATE I2CAUDIO FLRIG"
+
+# Per-radio app settings saved into profiles/<id>/state (paths relative to /).
+# Each is read from its live copy in /run when one exists.
+STATE_FILES="home/pi/config/WSJT-X.ini home/pi/config/JS8Call.ini home/pi/fldigi/fldigi_def.xml home/pi/flrig var/lib/alsa/asound.state"
+# Saved settings files that also contain the callsign / grid
+DELOCALIZE_FILES="home/pi/config/WSJT-X.ini home/pi/config/JS8Call.ini home/pi/fldigi/fldigi_def.xml"
+
+die()  { echo "ERROR: $*" >&2; exit 1; }
+info() { echo "$*"; echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null || true; }
+
+[[ $EUID -eq 0 ]] || die "run as root (sudo)"
+
+################################################################################
+# Values
+################################################################################
+
+# validate KEY VALUE: values end up inside sed expressions and config files
+validate() {
+  local k="$1" v="$2" re
+  case "$k" in
+    CALL)           re='^[A-Za-z0-9]{3,8}$' ;;
+    WLPASS|NODEPASS) re='^[A-Za-z0-9._+=!#%^*~:,?-]{1,32}$' ;;
+    APRSPASS)       re='^-?[0-9]{1,6}$' ;;
+    GRID)           re='^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$' ;;
+    LAT|LON)        re='^-?[0-9]{1,3}\.[0-9]{1,6}$' ;;
+    GPS)            re='^tty[A-Za-z0-9]{1,12}$' ;;
+    DISPLAYTYPE)    re='^[a-z0-9]{1,12}$' ;;
+    BIGVNC|FLRIG)   re='^1?$' ;;
+    VNCSIZE)        re='^([0-9]{3,4}x[0-9]{3,4})?$' ;;   # custom VNC size; empty = DigiPi's own (BIGVNC)
+    XARAREGISTERED) re='^(yes|no)$' ;;
+    NAME)           re='^[^[:cntrl:]]{1,40}$' ;;
+    NOTES)          re='^[^[:cntrl:]]{0,120}$' ;;
+    SUBTITLE)       re='^[^[:cntrl:]]{0,40}$' ;;
+    DEFAULTMODE)    re='^[a-z0-9]{1,16}$'
+                    [[ "$v" == standby || -f "/etc/systemd/system/$v.service" ]] || die "unknown mode '$v'" ;;
+    BANDS)          re='^[^[:cntrl:]]{0,30}$' ;;
+    INTERFACE)      re='^[a-z0-9]{1,16}$' ;;
+    RIGNUMBER)      re='^([0-9]{1,5}|DTR|RTS|GPIO|CM108)$' ;;
+    DEVICEFILE)     re='^[A-Za-z0-9_-]{1,32}$' ;;
+    BAUDRATE)       re='^[0-9]{3,6}$' ;;
+    I2CAUDIO)       re='^[a-z0-9]{1,12}$' ;;
+    RIGOPTS)        validate_rigopts "$v"; return 0 ;;
+    TWEAKS)         re='^((audio44100|direwolf_cat_baud)(,|$))*$' ;;
+    *) die "unknown setting $k" ;;
+  esac
+  [[ "$v" =~ $re ]] || die "invalid value for $k: '$v'"
+}
+
+# Extra rigctld settings (-C key=value,...). Valid values from `rigctl -L` (Hamlib 4.7).
+# Keep in step with $RIG_OPTIONS in web/nozzle-radio.php.
+rigopt_rule() {
+  case "$1" in
+    rts_state) echo '^(Unset|ON|OFF)$' ;;
+    stop_bits) echo '^[0-3]$' ;;
+    *) return 1 ;;
+  esac
+}
+validate_rigopts() {
+  local v="$1" pair k val re seen=" "
+  [[ -z "$v" ]] && return 0
+  [[ "$v" =~ ^[A-Za-z0-9_=,]{1,200}$ ]] || die "invalid rigctld options '$v'"
+  IFS=, read -ra pairs <<< "$v"
+  for pair in "${pairs[@]}"; do
+    [[ "$pair" == *=* ]] || die "rigctld option '$pair' needs a value"
+    k="${pair%%=*}"; val="${pair#*=}"
+    re="$(rigopt_rule "$k")" || die "unsupported rigctld option '$k'"
+    [[ "$val" =~ $re ]] || die "invalid value for $k: '$val'"
+    [[ "$seen" == *" $k "* ]] && die "rigctld option '$k' is set twice"
+    seen+="$k "
+  done
+}
+
+# Radio tweaks: built-in fixes a radio profile can switch on (keep the names in step
+# with $RIG_TWEAKS in web/nozzle-radio.php). Run after localize.sh; the files they
+# change are templates, so switching to a radio without the tweak puts them back.
+ASOUNDRC=/home/pi/.asoundrc
+ASOUNDRC_MARK="# NozzleMods: audio44100 radio tweak"
+PW_CONF=/home/pi/config/pipewire/pipewire.conf.d/nozzlemods-44100.conf
+has_tweak() { [[ ",${TWEAKS:-}," == *",$1,"* ]]; }
+
+apply_tweaks() {
+  # 44.1 kHz audio: dmix rate, a default PCM resampled to 44100, and ARDOP on those devices
+  if has_tweak audio44100; then
+    sed -i 's/^defaults\.pcm\.dmix\.rate .*/defaults.pcm.dmix.rate 44100/' /usr/share/alsa/alsa.conf
+    if [[ -e "$ASOUNDRC" ]] && ! grep -qxF "$ASOUNDRC_MARK" "$ASOUNDRC"; then
+      info "warning: $ASOUNDRC exists and isn't ours, left as it is"
+    else
+      cat > "$ASOUNDRC" <<EOF2
+$ASOUNDRC_MARK
+pcm.ARDOP {
+   type plug
+   slave.pcm "dmix"
+}
+
+# force 44100
+pcm.!default {
+   type rate
+   slave {
+      pcm "plughw:0,0"
+      rate 44100
+   }
+}
+EOF2
+      chown pi:pi "$ASOUNDRC"
+    fi
+    sed -i 's|^\(cd /tmp && /usr/local/bin/[a-z]*ardop[a-z]* *8515\) .*|\1 default ARDOP|' /home/pi/ardop.sh
+    # WSJT-X (ALSA) straight to the card would open it at 48 kHz (the FT-710's chip resets): use default
+    [[ -f /home/pi/config/WSJT-X.ini ]] && sed -i -e 's/^SoundInName=.*/SoundInName=default/' \
+                                                -e 's/^SoundOutName=.*/SoundOutName=default/' /home/pi/config/WSJT-X.ini
+    # JS8Call goes through PipeWire (started by js8call.sh), which runs at 48 kHz unless told otherwise
+    mkdir -p "$(dirname "$PW_CONF")"
+    cat > "$PW_CONF" <<EOF2
+$ASOUNDRC_MARK
+context.properties = {
+    default.clock.rate          = 44100
+    default.clock.allowed-rates = [ 44100 ]
+}
+EOF2
+    chown -R pi:pi /home/pi/config/pipewire
+    info "tweak: 44.1 kHz audio"
+  else
+    [[ -f "$ASOUNDRC" ]] && grep -qxF "$ASOUNDRC_MARK" "$ASOUNDRC" && rm -f "$ASOUNDRC"
+    rm -f "$PW_CONF" "/home/pi/.config/${PW_CONF#/home/pi/config/}"   # the /run copy isn't pruned on refresh
+  fi
+
+  # Direwolf's PTT RIG at the radio's CAT baud rate (the scripts fill in rig and device)
+  if has_tweak direwolf_cat_baud && [[ "$RIGNUMBER" =~ ^[0-9]+$ ]]; then
+    sed -i "s/^#PTT RIG RIGNUMBER DEVICEFILE[[:space:]]*\$/#PTT RIG RIGNUMBER DEVICEFILE $BAUDRATE/" /home/pi/direwolf*.conf
+    info "tweak: Direwolf PTT RIG at $BAUDRATE baud"
+  fi
+}
+
+# WSJT-X, JS8Call and FLDigi start out on rigctld (Hamlib NET rigctl, 127.0.0.1:4532) instead of DigiPi's stock
+# IC-705 on ttyACM0. Applied to the stock copies, so a radio's saved app settings still win.
+RIGCTLD_ADDR=127.0.0.1:4532
+app_rig_defaults() {
+  local ini
+  for ini in /home/pi/config/WSJT-X.ini /home/pi/config/JS8Call.ini; do
+    [[ -f "$ini" ]] && sed -i -e 's/^Rig=.*/Rig=Hamlib NET rigctl/' \
+                             -e "s/^CATNetworkPort=.*/CATNetworkPort=$RIGCTLD_ADDR/" "$ini"
+  done
+  local xml=/home/pi/fldigi/fldigi_def.xml
+  [[ -f "$xml" ]] && sed -i -e 's|<CHKUSEHAMLIBIS>[^<]*<|<CHKUSEHAMLIBIS>1<|' \
+                            -e 's|<CHKUSERIGCATIS>[^<]*<|<CHKUSERIGCATIS>0<|' \
+                            -e 's|<CHKUSEXMLRPCIS>[^<]*<|<CHKUSEXMLRPCIS>0<|' \
+                            -e 's|<HAMRIGMODEL>[^<]*<|<HAMRIGMODEL>2<|' \
+                            -e 's|<HAMRIGNAME>[^<]*<|<HAMRIGNAME><|' \
+                            -e "s|<HAMRIGDEVICE>[^<]*<|<HAMRIGDEVICE>$RIGCTLD_ADDR<|" \
+                            -e 's|<HAMLIBCMDPTT>[^<]*<|<HAMLIBCMDPTT>1<|' "$xml"
+  return 0
+}
+
+# Mixer levels, kept apart from app settings. /var/lib/alsa/asound.state is what ALSA restores at boot and
+# when a sound card is plugged in (alsa-restore.service, udev), so it always holds the active radio's levels.
+LEVELS_REL=var/lib/alsa/asound.state
+levels_to_system() {
+  local f="$1/state/$LEVELS_REL"
+  [[ -f "$f" ]] || return 0
+  cp "$f" "/$LEVELS_REL" && chown root:root "/$LEVELS_REL" && chmod 644 "/$LEVELS_REL"
+}
+levels_save() {
+  local id; id="$(active_id)"; [[ -n "$id" ]] || die "no active profile"
+  local pdir; pdir="$(profile_dir "$id")"
+  make_writable
+  mkdir -p "$pdir/state/var/lib/alsa"
+  local tmp="$pdir/state/$LEVELS_REL.new"
+  alsactl -f "$tmp" store 2>>"$LOG" || { rm -f "$tmp"; restore_readonly; die "couldn't read the mixer levels"; }
+  mv "$tmp" "$pdir/state/$LEVELS_REL"
+  chown -R pi:pi "$pdir/state"
+  levels_to_system "$pdir"
+  restore_readonly
+  info "Saved mixer levels for profile '$id'"
+}
+
+# Undo what rebuilds add on top of DigiPi's own Initialize (radio tweaks, rigctld -C options), so an
+# uninstall leaves the station as DigiPi itself would have set it up. App settings are left alone.
+cmd_cleanup() {
+  make_writable
+  local rel
+  for rel in usr/share/alsa/alsa.conf home/pi/ardop.sh; do
+    [[ -f "$TEMPL/$rel" ]] && copy_into_place "$TEMPL" "$rel"
+  done
+  sed -i 's/^\(#PTT RIG RIGNUMBER DEVICEFILE\)[[:space:]].*$/\1/' /home/pi/direwolf*.conf 2>/dev/null || true
+  TWEAKS="" apply_tweaks                      # removes our ~/.asoundrc and PipeWire setting
+  if [[ -f /etc/systemd/system/rigctld.service ]]; then
+    sed -i '/^ExecStart=.*rigctld/ s| -C [^ ]*$||' /etc/systemd/system/rigctld.service
+    systemctl daemon-reload
+    systemctl is-active --quiet rigctld && systemctl restart rigctld || true
+  fi
+  restore_readonly
+  echo "cleaned up"
+}
+
+# write_env FILE KEYS... (values taken from variables of the same name)
+write_env() {
+  local f="$1"; shift
+  local tmp; tmp="$(mktemp "$f.XXXX")"
+  local k
+  for k in "$@"; do printf '%s=%q\n' "$k" "${!k-}" >> "$tmp"; done
+  chown pi:pi "$tmp"; chmod 644 "$tmp"
+  mv "$tmp" "$f"
+}
+
+# Read DigiPi's stock placeholder values (OLD*) from the template localize.env
+load_placeholders() {
+  local k
+  for k in CALL WLPASS APRSPASS GRID LAT LON GPS NODEPASS DISPLAYTYPE RIGNUMBER DEVICEFILE BAUDRATE BIGVNC FLRIG I2CAUDIO; do
+    printf -v "PH_$k" '%s' "$(sed -n "s/^OLD$k=//p" "$TEMPL/home/pi/localize.env" | tail -1)"
+  done
+}
+
+profile_dir() {
+  [[ "$1" =~ ^[a-z0-9-]{1,40}$ ]] || die "bad profile id '$1'"
+  echo "$PROFILES/$1"
+}
+
+active_id() { cat "$DATA/active" 2>/dev/null || true; }
+
+user_dir() {
+  [[ "$1" =~ ^[a-z0-9-]{1,40}$ ]] || die "bad user profile id '$1'"
+  echo "$USERS/$1"
+}
+
+active_user() { cat "$DATA/active-user" 2>/dev/null || true; }
+
+# source the active user profile
+load_user() {
+  local u; u="$(active_user)"; [[ -n "$u" ]] || die "no active user profile"
+  [[ -f "$(user_dir "$u")/user.env" ]] || die "user profile '$u' not found"
+  # shellcheck disable=SC1090,SC1091
+  source "$USERS/$u/user.env"
+}
+
+# mode DigiPi starts at boot: "standby" or a mode service name
+current_boot_mode() {
+  local m; m="$(sed -n 's/^ExecStart=systemctl start //p' "$BOOTUNIT" 2>/dev/null | head -1 | tr -d '[:space:]')"
+  echo "${m:-standby}"
+}
+
+# Older installs kept one station.env: turn it into the first user profile
+ensure_users() {
+  [[ -f "$DATA/active-user" || ! -f "$DATA/station.env" ]] && return 0
+  make_writable
+  # shellcheck disable=SC1090,SC1091
+  source "$DATA/station.env"
+  SUBTITLE=""; DEFAULTMODE="$(current_boot_mode)"
+  local id; id="$(slugify "$CALL" "$USERS")"
+  mkdir -p "$USERS/$id"
+  write_env "$USERS/$id/user.env" $USER_KEYS
+  echo "$id" > "$DATA/active-user"
+  rm -f "$DATA/station.env"
+  chown -R pi:pi "$USERS" "$DATA/active-user"
+  restore_readonly
+}
+
+# Interface presets, same as DigiPi's Initialize page, except that a device the
+# user picked is kept (Initialize always uses hidraw0 / ttyUSB0)
+apply_interface_preset() {
+  case "$INTERFACE" in
+    aioc)      RIGNUMBER=CM108; DEVICEFILE=${DEVICEFILE:-hidraw0}; BAUDRATE=115200; I2CAUDIO=fepi ;;
+    fepi)      RIGNUMBER=GPIO;  DEVICEFILE=ttyACM0; BAUDRATE=115200; I2CAUDIO=fepi ;;
+    digirig)   RIGNUMBER=RTS;   DEVICEFILE=${DEVICEFILE:-ttyUSB0}; BAUDRATE=115200; I2CAUDIO=fepi ;;
+    drapizero) RIGNUMBER=GPIO;  DEVICEFILE=ttyACM0; BAUDRATE=115200; I2CAUDIO=drapizero ;;
+    digipihat) RIGNUMBER=DTR;   DEVICEFILE=${DEVICEFILE:-ttyUSB0}; BAUDRATE=115200; I2CAUDIO=fepi ;;
+    aiz)       RIGNUMBER=GPIO;  DEVICEFILE=ttyACM0; BAUDRATE=115200; I2CAUDIO=aiz ;;
+    usbaudio)  RIGNUMBER=GPIO;  DEVICEFILE=ttyACM0; BAUDRATE=115200; I2CAUDIO=fepi ;;
+    usbradio)  I2CAUDIO=fepi ;;   # rig number / device / baud entered by hand; no I2C hat
+    custom)    ;;                 # everything entered by hand
+    *) die "unknown interface '$INTERFACE'" ;;
+  esac
+}
+
+################################################################################
+# Filesystem
+################################################################################
+
+WAS_RO=0
+make_writable() {
+  if findmnt -no OPTIONS / | grep -qw ro; then
+    WAS_RO=1
+    /usr/local/bin/remount >/dev/null 2>&1 || mount -o remount,rw /
+  fi
+}
+# Put / back to read-only only if it was read-only when we started
+restore_readonly() {
+  sync
+  if [[ $WAS_RO -eq 1 ]]; then mount -o remount,ro / 2>/dev/null || true; fi
+}
+
+# DigiPi mode services: the ones that stop every other mode before starting
+running_modes() {
+  local f
+  for f in /etc/systemd/system/*.service; do
+    grep -qs '^ExecStartPre=+systemctl stop' "$f" || continue
+    f="$(basename "$f" .service)"
+    systemctl is-active --quiet "$f" && echo "$f"
+  done
+  return 0
+}
+
+require_idle() {
+  [[ "${FORCE:-0}" == 1 ]] && return 0
+  local m; m="$(running_modes | tr '\n' ' ')"
+  [[ -z "$m" ]] || die "stop the running mode first ($m)"
+}
+
+# copy_into_place SRC_ROOT RELPATH: cp with DigiPi's ownership
+copy_into_place() {
+  local src="$1/$2" dst="/$2"
+  mkdir -p "$(dirname "$dst")"
+  if [[ -d "$src" ]]; then
+    # copy the contents into the (possibly symlinked) folder; never replace DigiPi's links
+    mkdir -p "$dst"; cp -a "$src/." "$(readlink -f "$dst")/"
+    chown -R pi:pi "$(readlink -f "$dst")" 2>/dev/null || true
+    return 0
+  else
+    cp --preserve=mode,timestamps "$src" "$dst"
+  fi
+  case "$2" in home/pi/*) chown -R pi:pi "$dst" ;; *) chown -R root:root "$dst" ;; esac
+}
+
+################################################################################
+# Rebuild the system from templates + station + profile
+################################################################################
+
+apply_active() {
+  local id; id="$(active_id)"; [[ -n "$id" ]] || die "no active profile"
+  local pdir; pdir="$(profile_dir "$id")"
+  [[ -f "$pdir/profile.env" ]] || die "profile '$id' not found"
+  require_idle
+
+  load_user
+  # shellcheck disable=SC1090,SC1091
+  source "$pdir/profile.env"
+  load_placeholders
+  make_writable
+  : > "$LOG"; chmod 644 "$LOG"
+  info "Applying user '$CALL${SUBTITLE:+ ($SUBTITLE)}' with radio '$NAME'"
+
+  local cfg_before; cfg_before="$(sha256sum "$CONFIGTXT" | cut -d' ' -f1)"
+  local gps_before; gps_before="$(sha256sum /etc/default/gpsd | cut -d' ' -f1)"
+
+  # 1. stock files back in place
+  local rel
+  while IFS= read -r rel; do
+    copy_into_place "$TEMPL" "$rel"
+  done < <(cd "$TEMPL" && find . -type f -printf '%P\n')
+
+  # config.txt is the user's file: only reset the two I2C audio lines localize.sh flips
+  sed -i -e 's/^dtoverlay=audioinjector-wm8731-audio/#dtoverlay=audioinjector-wm8731-audio/' \
+         -e 's/^#dtoverlay=fe-pi-audio/dtoverlay=fe-pi-audio/' "$CONFIGTXT"
+  if [[ "$I2CAUDIO" == aiz || "$I2CAUDIO" == drapizero ]]; then
+    sed -i 's/^dtoverlay=fe-pi-audio/#dtoverlay=fe-pi-audio/' "$CONFIGTXT"
+  fi
+
+  app_rig_defaults
+
+  # Default mode at boot, the same edit DigiPi's Initialize page makes
+  if [[ -f "$BOOTUNIT" ]]; then
+    if [[ -z "${DEFAULTMODE:-}" || "$DEFAULTMODE" == standby ]]; then
+      sed -i 's|^ExecStart=.*|ExecStart=/home/pi/online.sh|' "$BOOTUNIT"
+    else
+      sed -i "s|^ExecStart=.*|ExecStart=systemctl start $DEFAULTMODE|" "$BOOTUNIT"
+    fi
+  fi
+
+  # 2. this radio's saved app settings (stored with placeholder call/grid)
+  if [[ -d "$pdir/state" ]]; then
+    for rel in $STATE_FILES; do
+      [[ -e "$pdir/state/$rel" ]] && copy_into_place "$pdir/state" "$rel"
+    done
+  fi
+
+  # 3. localize.env: OLD = stock placeholders (from the template), NEW = our values
+  local envf=/home/pi/localize.env k v
+  local -a sedargs=()
+  for k in $STATION_KEYS $RADIO_ENV_KEYS; do
+    [[ "$k" == XARAREGISTERED ]] && continue
+    v="${!k-}"; sedargs+=(-e "s|^NEW$k=.*|NEW$k=$v|")
+  done
+  sedargs+=(-e "s|^XARAREGISTERED=.*|XARAREGISTERED=${XARAREGISTERED:-no}|")
+  sed -i "${sedargs[@]}" "$envf"
+
+  # 4. DigiPi's own localize.sh does the edits
+  info "Running localize.sh"
+  (cd /home/pi && bash /home/pi/localize.sh) >> "$LOG" 2>&1 || die "localize.sh failed, see $LOG"
+
+  apply_tweaks
+
+  # custom VNC size (DigiPi itself only knows 1024x768 and, with BIGVNC, 1280x1024)
+  if [[ -n "${VNCSIZE:-}" ]]; then
+    sed -i "s/^\\\$geometry = .*/\\\$geometry = \"$VNCSIZE\";/" /etc/tightvncserver.conf
+    info "VNC size $VNCSIZE"
+  fi
+
+  # extra rigctld settings, only for a real Hamlib rig (not CM108/GPIO/RTS/DTR PTT)
+  if [[ -n "${RIGOPTS:-}" && "$RIGNUMBER" =~ ^[0-9]+$ ]]; then
+    sed -i "/^ExecStart=.*rigctld/ s|\$| -C $RIGOPTS|" /etc/systemd/system/rigctld.service
+    info "rigctld options: $RIGOPTS"
+  fi
+
+  # 5. OLD = NEW afterwards, as DigiPi expects after an Initialize
+  sedargs=()
+  for k in $STATION_KEYS $RADIO_ENV_KEYS; do
+    [[ "$k" == XARAREGISTERED ]] && continue
+    v="${!k-}"; sedargs+=(-e "s|^OLD$k=.*|OLD$k=$v|")
+  done
+  sed -i "${sedargs[@]}" "$envf"
+  chown pi:pi "$envf"
+  mkdir -p /var/cache/digipi; touch /var/cache/digipi/localized.txt
+
+  # 6. the running copies in /run are only built at boot: refresh them now
+  local pair
+  for pair in config:.config fldigi:.fldigi local:.local vnc:.vnc flrig:.flrig; do
+    local from="/home/pi/${pair%%:*}" to; to="$(readlink -f "/home/pi/${pair#*:}" 2>/dev/null || true)"
+    [[ -d "$from" && -n "$to" && -d "$to" && "$to" == /run/* ]] || continue
+    [[ "$from" -ef "$to" ]] && continue     # some are links straight back to the SD copy
+    { cp -a "$from/." "$to/" && chown -R pi:pi "$to"; } || info "warning: couldn't refresh $to"
+  done
+  [[ -f /var/lib/alsa/asound.state ]] && alsactl restore >> "$LOG" 2>&1 || true
+
+  systemctl daemon-reload
+  systemctl is-active --quiet rigctld && systemctl restart rigctld || true
+  if [[ "$gps_before" != "$(sha256sum /etc/default/gpsd | cut -d' ' -f1)" ]]; then
+    systemctl is-active --quiet gpsd && systemctl restart gpsd || true
+  fi
+
+  date +%s > "$DATA/applied"; chown pi:pi "$DATA/applied"
+  restore_readonly
+
+  if [[ "$cfg_before" != "$(sha256sum "$CONFIGTXT" | cut -d' ' -f1)" ]]; then
+    touch /run/nozzle-radio.reboot
+    info "Audio hat changed in config.txt: REBOOT REQUIRED"
+  fi
+  info "Now using $CALL${SUBTITLE:+ ($SUBTITLE)} with $NAME"
+}
+
+################################################################################
+# Save the active radio's app settings into its profile
+################################################################################
+
+capture_active() {
+  local id; id="$(active_id)"; [[ -n "$id" ]] || die "no active profile"
+  local pdir; pdir="$(profile_dir "$id")"
+  load_user; load_placeholders
+  make_writable
+  local stage="$pdir/state.new"; rm -rf "$stage"; mkdir -p "$stage"
+
+  local rel live
+  for rel in $STATE_FILES; do
+    case "$rel" in
+      var/lib/alsa/asound.state)
+        # mixer levels are saved on their own (levels-save): keep the ones already stored
+        if [[ -f "$pdir/state/$rel" ]]; then
+          mkdir -p "$stage/var/lib/alsa"; cp -a "$pdir/state/$rel" "$stage/$rel"
+        fi
+        continue ;;
+      home/pi/config/*) live="/home/pi/.config/${rel#home/pi/config/}" ;;
+      home/pi/fldigi/*) live="/home/pi/.fldigi/${rel#home/pi/fldigi/}" ;;
+      home/pi/flrig)    live="/home/pi/.flrig" ;;
+      *) live="/$rel" ;;
+    esac
+    [[ -e "$live" ]] || live="/$rel"
+    [[ -e "$live" ]] || continue
+    mkdir -p "$(dirname "$stage/$rel")"
+    if [[ -d "$live" ]]; then mkdir -p "$stage/$rel"; cp -a "$live/." "$stage/$rel/"
+    else cp -aL "$live" "$stage/$rel"; fi
+  done
+
+  # store with DigiPi's placeholder call/grid so a later callsign change still applies
+  local grid4="${GRID:0:4}" ph4="${PH_GRID:0:4}"
+  for rel in $DELOCALIZE_FILES; do
+    [[ -f "$stage/$rel" ]] || continue
+    [[ -n "${CALL:-}" && "$CALL" != "$PH_CALL" ]] && sed -i "s/$CALL/$PH_CALL/gi" "$stage/$rel"
+    [[ -n "$grid4" && "$grid4" != "$ph4" ]] && sed -i "s/$grid4/$ph4/gi" "$stage/$rel"
+  done
+
+  chown -R pi:pi "$stage"
+  rm -rf "$pdir/state"; mv "$stage" "$pdir/state"
+  # saveconfigs.sh has just stored the current mixer into the boot copy: put the radio's saved levels back
+  levels_to_system "$pdir"
+  restore_readonly
+  info "Saved app settings for profile '$id'"
+}
+
+################################################################################
+# Commands
+################################################################################
+
+# slugify NAME [DIR]: an id that's free in DIR (default: radio profiles)
+slugify() {
+  local dir="${2:-$PROFILES}"
+  local s; s="$(echo "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-30)"
+  [[ -n "$s" ]] || s=profile
+  local base="$s" n=2
+  while [[ -e "$dir/$s" ]]; do s="$base-$n"; n=$((n+1)); done
+  echo "$s"
+}
+
+# parse KEY=VALUE args into variables, validating each against allowed KEYS
+assign_args() {
+  local allowed="$1"; shift
+  local a k v
+  for a in "$@"; do
+    [[ "$a" == *=* ]] || die "expected KEY=VALUE, got '$a'"
+    k="${a%%=*}"; v="${a#*=}"
+    [[ " $allowed " == *" $k "* ]] || die "unknown setting $k"
+    validate "$k" "$v"
+    printf -v "$k" '%s' "$v"
+  done
+}
+
+cmd_json() {
+  python3 -I - "$DATA" "$(active_id)" "$(running_modes | tr '\n' ' ')" "$USER_KEYS" "$PROFILE_KEYS" "$(active_user)" <<'PY'
+import json, os, subprocess, sys
+data, active, modes, user_keys, profile_keys, active_user = sys.argv[1:7]
+
+def read_env(path, keys):
+    # files are written with bash printf %q, so let bash read them back
+    if not os.path.isfile(path): return {}
+    out = subprocess.run(["bash", "-c", 'source "$1"; shift; for k; do printf "%s\\0%s\\0" "$k" "${!k-}"; done',
+                          "_", path] + keys.split(), capture_output=True, text=True).stdout.split("\0")
+    return dict(zip(out[0::2], out[1::2]))
+
+profiles = []
+pdir = os.path.join(data, "profiles")
+for pid in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+    p = read_env(os.path.join(pdir, pid, "profile.env"), profile_keys)
+    if not p: continue
+    p["id"] = pid
+    p["has_state"] = os.path.isdir(os.path.join(pdir, pid, "state"))
+    profiles.append(p)
+
+users = []
+udir = os.path.join(data, "users")
+for uid in sorted(os.listdir(udir)) if os.path.isdir(udir) else []:
+    u = read_env(os.path.join(udir, uid, "user.env"), user_keys)
+    if not u: continue
+    u["id"] = uid
+    for secret in ("WLPASS", "NODEPASS"):    # never sent to the browser
+        u[secret + "_SET"] = bool(u.get(secret))
+        u.pop(secret, None)
+    users.append(u)
+
+print(json.dumps({
+    "active": active,
+    "profiles": profiles,
+    "users": users,
+    "active_user": active_user,
+    "running_modes": modes.split(),
+    "reboot_required": os.path.exists("/run/nozzle-radio.reboot"),
+}))
+PY
+}
+
+cmd_new() {
+  local name="${1:?usage: new <name> [<from-id>]}" from="${2:-$(active_id)}"
+  validate NAME "$name"
+  make_writable
+  local id; id="$(slugify "$name")"
+  local src; src="$(profile_dir "$from")"
+  [[ -f "$src/profile.env" ]] || die "profile '$from' not found"
+  cp -a "$src" "$PROFILES/$id"
+  # shellcheck disable=SC1090,SC1091
+  source "$PROFILES/$id/profile.env"; NAME="$name"; NOTES=""
+  write_env "$PROFILES/$id/profile.env" $PROFILE_KEYS
+  chown -R pi:pi "$PROFILES/$id"
+  restore_readonly
+  echo "$id"
+}
+
+cmd_set() {
+  local id="${1:?usage: set <id> KEY=VALUE...}"; shift
+  local pdir; pdir="$(profile_dir "$id")"
+  [[ -f "$pdir/profile.env" ]] || die "profile '$id' not found"
+  [[ "$id" == "$(active_id)" ]] && require_idle
+  # shellcheck disable=SC1090,SC1091
+  source "$pdir/profile.env"
+  assign_args "$PROFILE_KEYS" "$@"
+  apply_interface_preset
+  local k; for k in $RADIO_ENV_KEYS; do validate "$k" "${!k-}"; done
+  make_writable
+  write_env "$pdir/profile.env" $PROFILE_KEYS
+  restore_readonly
+  if [[ "$id" == "$(active_id)" ]]; then apply_active; else info "Saved profile '$NAME'"; fi
+}
+
+cmd_use() {
+  local id="${1:?usage: use <id>}"
+  local pdir; pdir="$(profile_dir "$id")"
+  [[ -f "$pdir/profile.env" ]] || die "profile '$id' not found"
+  require_idle
+  make_writable
+  echo "$id" > "$DATA/active"; chown pi:pi "$DATA/active"
+  restore_readonly
+  apply_active
+}
+
+cmd_delete() {
+  local id="${1:?usage: delete <id>}"
+  [[ "$id" != "$(active_id)" ]] || die "can't delete the radio in use"
+  local pdir; pdir="$(profile_dir "$id")"
+  [[ -d "$pdir" ]] || die "profile '$id' not found"
+  make_writable; rm -rf "$pdir"; restore_readonly
+  info "Deleted profile '$id'"
+}
+
+cmd_user_use() {
+  local id="${1:?usage: user-use <id>}"
+  [[ -f "$(user_dir "$id")/user.env" ]] || die "user profile '$id' not found"
+  require_idle
+  make_writable
+  echo "$id" > "$DATA/active-user"; chown pi:pi "$DATA/active-user"
+  restore_readonly
+  apply_active
+}
+
+cmd_user_new() {
+  local call="${1:?usage: user-new <CALL> [<from-id>]}" from="${2:-$(active_user)}"
+  validate CALL "$call"
+  local src; src="$(user_dir "$from")"
+  [[ -f "$src/user.env" ]] || die "user profile '$from' not found"
+  make_writable
+  local id; id="$(slugify "$call" "$USERS")"
+  mkdir -p "$USERS/$id"
+  # shellcheck disable=SC1090,SC1091
+  source "$src/user.env"; CALL="${call^^}"; SUBTITLE=""
+  write_env "$USERS/$id/user.env" $USER_KEYS
+  chown -R pi:pi "$USERS/$id"
+  restore_readonly
+  echo "$id"
+}
+
+cmd_user_set() {
+  local id="${1:?usage: user-set <id> KEY=VALUE...}"; shift
+  local udir; udir="$(user_dir "$id")"
+  [[ -f "$udir/user.env" ]] || die "user profile '$id' not found"
+  [[ "$id" == "$(active_user)" ]] && require_idle
+  # shellcheck disable=SC1090,SC1091
+  source "$udir/user.env"
+  assign_args "$USER_KEYS" "$@"
+  CALL="${CALL^^}"
+  make_writable
+  write_env "$udir/user.env" $USER_KEYS
+  restore_readonly
+  if [[ "$id" == "$(active_user)" ]]; then apply_active; else info "Saved user profile '$CALL${SUBTITLE:+ ($SUBTITLE)}'"; fi
+}
+
+cmd_user_delete() {
+  local id="${1:?usage: user-delete <id>}"
+  [[ "$id" != "$(active_user)" ]] || die "can't delete the user profile in use"
+  local udir; udir="$(user_dir "$id")"
+  [[ -d "$udir" ]] || die "user profile '$id' not found"
+  make_writable; rm -rf "$udir"; restore_readonly
+  info "Deleted user profile '$id'"
+}
+
+# init TEMPLATES_DIR: create the data dir; import current localize.env as the
+# station and the first profile. Does not change any DigiPi file.
+cmd_init() {
+  local src="${1:?usage: init <templates-dir>}"
+  make_writable
+  mkdir -p "$DATA" "$PROFILES" "$USERS"
+  if [[ ! -d "$TEMPL" ]]; then
+    cp -a "$src" "$TEMPL"
+  fi
+  local envf=/home/pi/localize.env k
+  for k in CALL WLPASS APRSPASS GRID LAT LON GPS NODEPASS DISPLAYTYPE BIGVNC RIGNUMBER DEVICEFILE BAUDRATE I2CAUDIO FLRIG; do
+    printf -v "$k" '%s' "$(sed -n "s/^NEW$k=//p" "$envf" | tail -1 | tr -d '[:space:]')"
+  done
+  XARAREGISTERED="$(sed -n 's/^XARAREGISTERED=//p' "$envf" | tail -1 | tr -d '[:space:]')"
+  [[ "$XARAREGISTERED" == yes ]] || XARAREGISTERED=no
+  if [[ -z "$(active_user)" && ! -f "$DATA/station.env" ]]; then
+    SUBTITLE=""; DEFAULTMODE="$(current_boot_mode)"
+    local uid; uid="$(slugify "$CALL" "$USERS")"
+    mkdir -p "$USERS/$uid"
+    write_env "$USERS/$uid/user.env" $USER_KEYS
+    echo "$uid" > "$DATA/active-user"
+  fi
+  if [[ -z "$(active_id)" ]]; then
+    NAME="My radio"; NOTES="Imported from the current DigiPi settings"; BANDS=""; INTERFACE=custom
+    mkdir -p "$PROFILES/my-radio"
+    write_env "$PROFILES/my-radio/profile.env" $PROFILE_KEYS
+    echo my-radio > "$DATA/active"
+  fi
+  chown -R pi:pi /home/pi/NozzleMods
+  restore_readonly
+  ensure_users
+  # keep the current radio's app settings if DigiPi was already set up
+  [[ -f /var/cache/digipi/localized.txt && ! -d "$PROFILES/$(active_id)/state" ]] && capture_active || true
+  # and its current mixer levels (a missing sound card isn't an error here)
+  [[ -f "$PROFILES/$(active_id)/state/$LEVELS_REL" ]] || ( levels_save ) >/dev/null 2>&1 || true
+  echo "initialized $DATA"
+}
+
+FORCE=0
+args=()
+for a in "$@"; do [[ "$a" == --force ]] && FORCE=1 || args+=("$a"); done
+set -- "${args[@]+"${args[@]}"}"
+
+cmd="${1:-}"; shift || true
+[[ "$cmd" == init || -z "$cmd" ]] || ensure_users
+case "$cmd" in
+  json)    cmd_json ;;
+  use)     cmd_use "$@" ;;
+  apply)   apply_active ;;
+  new)     cmd_new "$@" ;;
+  set)     cmd_set "$@" ;;
+  delete)  cmd_delete "$@" ;;
+  user-use)    cmd_user_use "$@" ;;
+  user-new)    cmd_user_new "$@" ;;
+  user-set)    cmd_user_set "$@" ;;
+  user-delete) cmd_user_delete "$@" ;;
+  capture) capture_active ;;
+  levels-save) levels_save ;;
+  init)    cmd_init "$@" ;;
+  cleanup) cmd_cleanup ;;
+  *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

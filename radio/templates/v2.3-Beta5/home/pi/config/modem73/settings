@@ -1,0 +1,67 @@
+# MODEM73 Settings
+callsign=KX6XXX
+modem_type=0
+mfsk_mode=1
+modulation=1
+code_rate=0
+short_frame=0
+frame_size=1
+frame_size_auto=0
+auto_long=0
+probe_reply=0
+center_freq=1500
+postamble=0
+robust_mode=0
+tx_drive=1.00
+alt_mode_mask=0
+csma_enabled=0
+csma_sync_only=1
+csma_fast_floor=1
+csma_ranked=0
+beacon_interval_s=45
+carrier_threshold_db=-30.0
+slot_time_ms=500
+csma_quiet_ms=0
+csma_cw=8
+p_persistence=128
+tx_lead_tone=1
+csma_responder_dither=250
+csma_burst=2
+csma_band=0
+fragmentation_enabled=1
+tx_blanking_enabled=1
+ofdm_rx_enabled=1
+robust_rx_enabled=1
+mfsk_rx_enabled=1
+# Audio/PTT
+audio_input=default
+audio_output=default
+audio_backend=alsa
+ptt_type=5
+vox_tone_freq=1200
+vox_lead_ms=550
+vox_tail_ms=500
+tx_delay_ms=500
+# COM PTT
+com_port=/dev/ttyACM0
+hamlib_model=3085
+hamlib_device=/dev/ttyACM0
+hamlib_baud=115200
+hamlib_info=0
+com_ptt_line=0
+com_invert_dtr=0
+com_invert_rts=0
+gpio_chip=gpiochip0
+gpio_line=12
+gpio_active_low=0
+# CM108 PTT
+cm108_gpio=3
+cm108_device=/dev/ttyACM0
+# Network
+port=8001
+control_port=8073
+bind_address=0.0.0.0
+control_bind_address=127.0.0.1
+# Utils
+random_data_size=27
+utils_testing=0

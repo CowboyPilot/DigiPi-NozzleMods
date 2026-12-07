@@ -1,0 +1,38 @@
+# NozzleMods for DigiPi
+
+Add-ons for [KM6LYW's DigiPi](https://digipi.org). Tested on DigiPi 2.3-Beta5.
+
+## Install
+
+On the DigiPi, as user `pi`:
+
+```bash
+./install-nozzlemod.sh
+```
+
+Remove with `./install-nozzlemod.sh --uninstall`. That restores every DigiPi file the installer changed;
+your radio profiles stay in `~/NozzleMods/radio`.
+
+## User and radio profiles
+
+DigiPi's Initialize page sets up one station and one radio and can't safely be run again. NozzleMods adds a
+**Profiles** page (link on the main screen) where you can:
+
+- keep several **user profiles** (callsign plus a subtitle such as "QTH" or "Portable, no screen"; passwords,
+  grid, location, GPS device, default mode at boot, screen type, VNC desktop size: mobile, large or a custom
+  resolution up to 2560x1440) and switch between them;
+- keep several **radio profiles** (rig, serial device, baud rate, PTT method, audio hat) and switch between them;
+- switch on built-in fixes for radios that need them. **Force 44.1kHz Audio** is for USB sound cards that can't
+  run at 48 kHz: it sets ALSA, PipeWire, ARDOP, WSJT-X and JS8Call to 44.1 kHz. Picking a Yaesu FT-710 turns it
+  on, along with the CAT baud rate for Direwolf; a Xiegu G90 fills in its
+  rigctld options. Switching to another radio puts the stock files back;
+- WSJT-X, JS8Call and FLDigi start out set to use rigctld (Hamlib NET rigctl, 127.0.0.1:4532). They don't
+  start it themselves: use **Start** next to rigctld on the main screen;
+- keep mixer levels and WSJT-X / JS8Call / fldigi / flrig settings per radio: press
+  **Save Configuration** on the main screen and they're stored for the radio in use.
+
+Every switch rebuilds DigiPi's configuration from its original files and runs DigiPi's own
+`localize.sh`, so repeated changes don't pile up. Stop the running mode before switching.
+If you change the audio hat, DigiPi needs a restart.
+
+Works on a fresh DigiPi or one that's already been initialized (version 2.3-Beta5).
