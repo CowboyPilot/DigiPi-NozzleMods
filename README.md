@@ -28,6 +28,11 @@ That restores every DigiPi file the installer changed and undoes the radio tweak
 DigiPi's Initialize page sets up one station and one radio and can't safely be run again. NozzleMods adds a
 **Profiles** page (link on the main screen) where you can:
 
+<p>
+<img src="docs/images/profiles-users.png" width="400" alt="Profiles page: the user profile in use, with Edit and New profile">
+<img src="docs/images/user-edit.png" width="300" alt="Editing a user profile: callsign, passwords, grid, location, GPS, default mode, screen, VNC size, App Persistence, VARA">
+</p>
+
 - keep several **user profiles** (callsign plus a subtitle such as "QTH" or "Portable, no screen"; passwords,
   grid, location, GPS device, default mode at boot, screen type, VNC desktop size: mobile, large or a custom
   resolution up to 2560x1440) and switch between them;
@@ -46,9 +51,16 @@ DigiPi's Initialize page sets up one station and one radio and can't safely be r
   rigctld options; an AnyTone AT-D578 turns on **AT-D578 rigctld** (see below). Switching to another radio puts
   the stock files back;
 - keep **mixer levels** per radio: set them in Audio, then press **Save mixer levels** on the Profiles page.
-  They're put back at boot, when the radio is plugged in or turned on, and when you switch to that radio;
+  They're put back at boot, when the radio is plugged in or turned on, and when you switch to that radio.
+  Below that, **Plugged in now** lists the sound cards and serial/PTT devices DigiPi sees, to help you pick the
+  right device for a radio profile;
 - keep **WSJT-X / JS8Call / FLDigi / flrig settings** per radio: press **Save Configuration** on the main
   screen and they're stored for the radio in use.
+
+<p>
+<img src="docs/images/radio-tweaks.png" width="400" alt="Radio profile tweaks: Force 44.1kHz Audio, CAT baud for PTT, AT-D578 rigctld, flrig">
+<img src="docs/images/profiles-mixer.png" width="400" alt="Mixer levels box with the Save mixer levels button">
+</p>
 
 Every switch rebuilds DigiPi's configuration from its original files and runs DigiPi's own
 `localize.sh`, so repeated changes don't pile up. Stop the running mode before switching.
@@ -96,6 +108,10 @@ for that radio:
 - Direwolf and Data2G control the radio through rigctld (127.0.0.1:4532) instead of opening it themselves, so
   every app uses the new driver. The Direwolf modes start rigctld when they need it.
 
+<p>
+<img src="docs/images/radio-edit.png" width="400" alt="AT-D578 radio profile: AnyTone D578A (37001), 115200 baud, rigctld option commode = 1">
+</p>
+
 By default the driver only keys PTT, like the hand mic, and leaves the radio's display alone. For frequency, VFO
 and clock control as well, add the rigctld option **commode** = 1 (COM mode) to the profile. The radio then shows
 "EXTERNAL CABLE MODE" and its display is locked while connected, and frequency can only be set on Channel A in VFO
@@ -103,9 +119,16 @@ mode (see the [driver notes](https://github.com/CowboyPilot/Hamlib/blob/master/r
 only used together with AT-D578 rigctld.
 
 **AT-D578 Radio Control:** while the active radio uses AT-D578 rigctld, the main screen's link table has an
-**AT-D578** link. It opens a terminal control panel (`at578menu`) for the active VFO: VFO/channel mode, frequency
-or channel number, TX power, bandwidth, squelch, volume and speaker output (hand mic, internal or both), repeater
-offset (e.g. `+5`, `-0.6` MHz or simplex), CTCSS/DCS tones, and a key to swap VFOs. Offset and tones are stored
+**AT-D578** link. It opens a terminal control panel (`at578menu`):
+
+<p>
+<img src="docs/images/at578menu.png" width="560" alt="at578menu: VFO A and VFO B side by side with channel, offset, tones, power, bandwidth and squelch; numbered keys for the active VFO">
+</p>
+
+The numbered keys change the active VFO: VFO/channel mode, frequency
+or channel number, repeater offset (e.g. `+5`, `-0.6` MHz or simplex), CTCSS/DCS tones, TX power, bandwidth and
+squelch. Key 1 swaps the active VFO, and 7 and 8 set the volume and speaker output (hand mic, internal or both)
+for the whole radio. Offset and tones are stored
 in the channel, so the radio only lets you change them in VFO mode. It works through the
 running rigctld, so it can stay open next to Direwolf, Pat or WSJT-X. If rigctld isn't running, it starts its own
 on the radio's serial port and stops it when you quit. Frequency, channel and settings changes need commode = 1.
@@ -116,13 +139,21 @@ Other radios and all the apps keep DigiPi's Hamlib 4.7.2. Uninstalling removes t
 
 ## Main screen
 
+<p>
+<img src="docs/images/main-screen.png" width="400" alt="DigiPi main screen with NozzleMods: running modes link to their pages, AT-D578 link, rigctld status running rigctld-atd578">
+<img src="docs/images/profile-box.png" width="400" alt="Profile box: user, radio and app profile in use, Change profiles link">
+</p>
+
 - Each mode's web page link moves onto its switch: while a mode is on, its name becomes the link to its page.
   The link table underneath keeps only the tools that don't have a switch.
 - **rigctld** status below the links: the running command with Stop and Restart buttons, or Stopped / Failed
   with a Start button.
 - **Manual Setup Required** appears while WSJT-X, JS8Call or FLDigi is running, as a reminder that they don't
   start rigctld themselves.
-- A profile box shows the user and radio profiles in use, with a link to change them.
+- A profile box shows the user and radio profiles in use, with a link to change them. (App settings are
+  saved with the radio profile for now; separate app profiles are planned.)
+- With an AT-D578 profile in use, the **AT-D578** link opens the radio control panel (see above), and the
+  rigctld line shows it running `rigctld-atd578` with the profile's options.
 
 ## Credits
 
