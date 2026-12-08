@@ -80,7 +80,8 @@ echo $nr_rigline
    // placeholder: app settings are still stored with the radio profile (see App profiles in the roadmap)
    . '<strong>App Profile</strong>: <font color="#888">saved with the radio profile</font><br>'
    . '<a href="/nozzle-radio.php" target="radio" title="Pick or edit the user and radio profiles">'
-   . '<font size="-1">Change profiles</font></a>'
+   . '<font size="-1">Change profiles</font></a> <font size="-1" color="#888">&middot;</font> '
+   . '<a href="/nozzle-backup.php" target="radio" title="Save profiles to a file, or restore them"><font size="-1">Backup / restore</font></a>'
    . ($nr_addlinks !== '' ? '<span hidden>' . $nr_addlinks . '</span>' : '')
    . '</div></td></tr>'
    . '<script src="/nozzle-mods.js"></script>';

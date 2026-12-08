@@ -35,6 +35,12 @@
 #   nozzle-radio init <templates-dir>     first-time setup (used by the installer)
 #   nozzle-radio cleanup                  undo radio tweaks and rigctld options (used by --uninstall)
 #   nozzle-radio pat-sync                 save Pat mail to the SD card (App Persistence; run by systemd)
+#   nozzle-radio backup [--user ID]... [--mail USERID]... [--radio ID]... [--wlpass]
+#                                         build a profile backup (.tar.gz in /tmp, prints its path)
+#   nozzle-radio restore-stage TOKEN      check and unpack /tmp/nozzle-upload-TOKEN.tar.gz
+#   nozzle-radio restore-list TOKEN       what that backup holds (JSON)
+#   nozzle-radio restore-apply TOKEN [--user SRCID new|overwrite 0|1 SUBTITLE]... [--radio SRCID new|overwrite NAME]...
+#   nozzle-radio restore-cancel TOKEN     drop an unpacked backup
 ################################################################################
 
 set -euo pipefail
@@ -103,7 +109,7 @@ validate() {
 }
 
 # Extra rigctld settings (-C key=value,...). Valid values from `rigctl -L` (Hamlib 4.7).
-# Keep in step with $RIG_OPTIONS in web/nozzle-radio.php.
+# Keep in step with $RIG_OPTIONS in web/nozzle-radio-common.php.
 rigopt_rule() {
   case "$1" in
     rts_state) echo '^(Unset|ON|OFF)$' ;;
@@ -128,7 +134,7 @@ validate_rigopts() {
 }
 
 # Radio tweaks: built-in fixes a radio profile can switch on (keep the names in step
-# with $RIG_TWEAKS in web/nozzle-radio.php). Run after localize.sh; the files they
+# with $RIG_TWEAKS in web/nozzle-radio-common.php). Run after localize.sh; the files they
 # change are templates, so switching to a radio without the tweak puts them back.
 ASOUNDRC=/home/pi/.asoundrc
 ASOUNDRC_MARK="# NozzleMods: audio44100 radio tweak"
@@ -882,6 +888,431 @@ cmd_user_delete() {
   info "Deleted user profile '$id'"
 }
 
+################################################################################
+# Backup and restore (web/nozzle-backup.php)
+#
+# A backup is a .tar.gz of nozzlemods-backup/:
+#   manifest.json                      what's in it, when, from which DigiPi
+#   users/<id>/user.env                user profiles (WLPASS blank unless asked for)
+#   profiles/<id>/profile.env          radio profiles
+#   profiles/<id>/state/<STATE_FILES>  their saved app settings and mixer levels
+#   mail/<CALL>/{in,out,sent,archive}  Pat (Winlink) mail, per callsign
+# Restore never sources or copies the backup's .env files: they're parsed as text and every
+# value goes through validate(), and only the paths above are unpacked.
+################################################################################
+
+BACKUP_PREFIX=/tmp/nozzle-backup-
+RESTORE_PREFIX=/tmp/nozzle-restore-
+UPLOAD_PREFIX=/tmp/nozzle-upload-
+BACKUP_FORMAT=nozzlemods-profiles
+
+# drop work files of backups and restores nobody finished (/tmp is RAM)
+cleanup_stale() {
+  find /tmp -maxdepth 1 \( -name 'nozzle-backup-*' -o -name 'nozzle-restore-*' -o -name 'nozzle-upload-*' \) \
+    -mmin +120 -exec rm -rf {} + 2>/dev/null || true
+}
+
+# mailbox folder of a callsign: the live one in /run, else the SD card copy
+mail_source() {
+  local d
+  for d in "$PAT_MAIL_RUN/$1" "$PAT_MAIL_SD/$1"; do [[ -d "$d" ]] && { echo "$d"; return 0; }; done
+  return 1
+}
+
+# backup [--user ID]... [--mail USERID]... [--radio ID]... [--wlpass]
+# Prints the path of the .tar.gz (owned by the caller, e.g. www-data, who sends and deletes it).
+cmd_backup() {
+  local -a users=() radios=() mails=()
+  local wlpass=0
+  while (($#)); do
+    case "$1" in
+      --user)  users+=("${2:?}");  shift 2 ;;
+      --mail)  mails+=("${2:?}");  shift 2 ;;
+      --radio) radios+=("${2:?}"); shift 2 ;;
+      --wlpass) wlpass=1; shift ;;
+      *) die "unknown backup option '$1'" ;;
+    esac
+  done
+  (( ${#users[@]} + ${#radios[@]} > 0 )) || die "pick at least one profile to back up"
+  cleanup_stale
+  local work; work="$(mktemp -d "${BACKUP_PREFIX}XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT     # $work is local: expand it now
+  local root="$work/nozzlemods-backup" id udir pdir rel call src f
+  mkdir -p "$root/users" "$root/profiles" "$root/mail"
+
+  for id in "${users[@]}"; do
+    udir="$(user_dir "$id")"; [[ -f "$udir/user.env" ]] || die "user profile '$id' not found"
+    mkdir -p "$root/users/$id"
+    # shellcheck disable=SC1090,SC1091
+    ( source "$udir/user.env"; [[ $wlpass == 1 ]] || WLPASS=""; write_env "$root/users/$id/user.env" $USER_KEYS )
+  done
+  for id in "${mails[@]}"; do
+    [[ " ${users[*]} " == *" $id "* ]] || die "Winlink mail of '$id' needs that user profile too"
+    call="$(. "$USERS/$id/user.env"; echo "${CALL^^}")"; validate CALL "$call"
+    [[ -d "$root/mail/$call" ]] && continue
+    src="$(mail_source "$call")" || continue
+    mkdir -p "$root/mail/$call"
+    for f in in out sent archive; do
+      [[ -d "$src/$f" ]] && cp -a "$src/$f" "$root/mail/$call/"
+    done
+  done
+  for id in "${radios[@]}"; do
+    pdir="$(profile_dir "$id")"; [[ -f "$pdir/profile.env" ]] || die "radio profile '$id' not found"
+    mkdir -p "$root/profiles/$id"
+    cp "$pdir/profile.env" "$root/profiles/$id/"
+    for rel in $STATE_FILES; do
+      [[ -e "$pdir/state/$rel" ]] || continue
+      mkdir -p "$root/profiles/$id/state/$(dirname "$rel")"
+      cp -a "$pdir/state/$rel" "$root/profiles/$id/state/$rel"
+    done
+  done
+  # restore takes regular files only; flrig's debug logs aren't settings
+  find "$root" \( -type l -o -name 'debug_log.txt*' \) -delete
+
+  python3 -I - "$root/manifest.json" "$BACKUP_FORMAT" "$wlpass" "${users[*]}" "${radios[*]}" "$(ls "$root/mail")" <<'PY'
+import json, re, sys, time
+out, fmt, wlpass, users, radios, mail = sys.argv[1:7]
+ver = ""
+try:
+    m = re.search(r'-s\s+"?(v[^"\s]+)', open("/etc/rc.local").read())
+    ver = m.group(1) if m else ""
+except OSError:
+    pass
+json.dump({"format": fmt, "version": 1, "created": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
+           "digipi": ver, "wlpass": wlpass == "1", "users": users.split(), "radios": radios.split(),
+           "mail": mail.split()}, open(out, "w"), indent=1)
+PY
+  local tarf="$work.tar.gz"
+  tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$tarf" nozzlemods-backup
+  chmod 600 "$tarf"
+  chown "${SUDO_UID:-0}:${SUDO_GID:-0}" "$tarf"
+  echo "$tarf"
+}
+
+restore_token() {
+  [[ "${1:-}" =~ ^[a-f0-9]{24}$ ]] || die "bad restore token"
+  echo "$1"
+}
+
+# restore-stage TOKEN: check and unpack /tmp/nozzle-upload-TOKEN.tar.gz into /tmp/nozzle-restore-TOKEN
+cmd_restore_stage() {
+  local t; t="$(restore_token "${1:-}")"
+  cleanup_stale
+  local up="${UPLOAD_PREFIX}$t.tar.gz" st="${RESTORE_PREFIX}$t"
+  rm -rf "$st"; mkdir -m 700 "$st"
+  if ! python3 -I - "$up" "$st" "$STATE_FILES" "$BACKUP_FORMAT" "$USER_KEYS" "$PROFILE_KEYS" <<'PY'
+import json, os, re, shlex, stat, sys, tarfile
+up, st, state_files, fmt, user_keys, profile_keys = sys.argv[1:7]
+MAXFILE, MAXTOTAL, MAXN = 16 << 20, 64 << 20, 20000
+def fail(m):
+    print("ERROR: " + m, file=sys.stderr); sys.exit(1)
+
+try:
+    fd = os.open(up, os.O_RDONLY | os.O_NOFOLLOW)
+except OSError:
+    fail("the uploaded file is missing")
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    fail("the upload is not a file")
+
+ID, CALL, NAMEPART = r"[a-z0-9-]{1,40}", r"[A-Z0-9]{3,8}", r"[A-Za-z0-9._-]{1,80}"
+statepat = "|".join(re.escape(s) for s in state_files.split())
+RULES = [re.compile(p) for p in (
+    r"manifest\.json",
+    rf"users/{ID}/user\.env",
+    rf"profiles/{ID}/profile\.env",
+    rf"profiles/{ID}/state/(?:{statepat})(?:/{NAMEPART})*",
+    rf"mail/{CALL}/(?:in|out|sent|archive)/{NAMEPART}",
+)]
+TOP = "nozzlemods-backup/"
+total = n = 0
+try:
+    with tarfile.open(fileobj=os.fdopen(fd, "rb"), mode="r:gz") as tf:
+        for m in tf:
+            n += 1
+            if n > MAXN: fail("too many files in the backup")
+            name = m.name[2:] if m.name.startswith("./") else m.name
+            if name.rstrip("/") in ("", ".", "nozzlemods-backup") and m.isdir(): continue
+            if not name.startswith(TOP): fail("this isn't a NozzleMods profile backup")
+            rel = name[len(TOP):].rstrip("/")
+            parts = rel.split("/")
+            if any(p in ("", ".", "..") for p in parts): fail(f"unexpected path in the backup: {rel}")
+            if m.isdir(): continue
+            if not m.isfile(): fail(f"unexpected entry in the backup: {rel}")
+            if not any(r.fullmatch(rel) for r in RULES): fail(f"unexpected file in the backup: {rel}")
+            if m.size > MAXFILE: fail(f"file too large: {rel}")
+            total += m.size
+            if total > MAXTOTAL: fail("the backup is too large")
+            dst = os.path.join(st, rel)
+            os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+            src = tf.extractfile(m)
+            try:
+                with open(dst, "xb") as o:
+                    left = m.size
+                    while left > 0:
+                        b = src.read(min(left, 1 << 16))
+                        if not b: break
+                        o.write(b); left -= len(b)
+            except FileExistsError:
+                fail(f"file listed twice in the backup: {rel}")
+except (tarfile.TarError, EOFError, OSError, ValueError) as e:
+    fail(f"can't read the backup ({e.__class__.__name__}): is it a .tar.gz made by NozzleMods?")
+
+try:
+    man = json.load(open(os.path.join(st, "manifest.json")))
+    assert isinstance(man, dict) and man.get("format") == fmt
+except Exception:
+    fail("this isn't a NozzleMods profile backup (no manifest)")
+
+def parse_env(path, allowed):
+    vals = {}
+    for line in open(path, encoding="utf-8"):
+        line = line.rstrip("\n")
+        if not line: continue
+        mm = re.fullmatch(r"([A-Z0-9_]+)=(.*)", line)
+        if not mm: raise ValueError("bad line")
+        k, v = mm.groups()
+        if k not in allowed: continue          # settings from a newer NozzleMods are skipped
+        if v.startswith("$'"): raise ValueError(f"bad value for {k}")
+        toks = shlex.split(v)
+        if len(toks) > 1: raise ValueError(f"bad value for {k}")
+        vals[k] = toks[0] if toks else ""
+    return vals
+
+items = {"users": [], "radios": []}
+pairs = open(os.path.join(st, "pairs"), "w")
+for kind, sub, fname, keys, need in (("users", "users", "user.env", user_keys.split(), "CALL"),
+                                     ("radios", "profiles", "profile.env", profile_keys.split(), "NAME")):
+    base = os.path.join(st, sub)
+    for iid in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        path = os.path.join(base, iid, fname)
+        if not os.path.isfile(path): continue
+        it = {"id": iid, "vals": {}, "error": ""}
+        try:
+            it["vals"] = parse_env(path, set(keys))
+            if not it["vals"].get(need): it["error"] = f"no {need} in this profile"
+        except (ValueError, UnicodeDecodeError) as e:
+            it["error"] = f"can't read this profile ({e})"
+        if kind == "radios":
+            sdir = os.path.join(base, iid, "state")
+            it["state"] = [s for s in state_files.split() if os.path.exists(os.path.join(sdir, s))]
+        items[kind].append(it)
+        if not it["error"]:
+            for k, v in it["vals"].items():
+                pairs.write(f"{kind}\0{iid}\0{k}\0{v}\0")
+pairs.close()
+mail = {}
+mdir = os.path.join(st, "mail")
+for call in sorted(os.listdir(mdir)) if os.path.isdir(mdir) else []:
+    mail[call] = sum(len(fs) for _, _, fs in os.walk(os.path.join(mdir, call)))
+items["mail"] = mail
+items["manifest"] = {k: man.get(k) for k in ("created", "digipi", "wlpass") if k in man}
+json.dump(items, open(os.path.join(st, "items.json"), "w"))
+PY
+  then rm -rf "$st" "$up"; exit 1; fi
+  rm -f "$up"
+
+  # same checks as the Profiles page; a profile that fails one can't be imported
+  local kind id k v err
+  while IFS= read -r -d '' kind && IFS= read -r -d '' id && IFS= read -r -d '' k && IFS= read -r -d '' v; do
+    [[ -f "$st/err-$kind-$id" ]] && continue
+    [[ -z "$v" && ( "$k" == WLPASS || "$k" == NODEPASS ) ]] && continue   # password left out of the backup
+    [[ "$k" == DEFAULTMODE ]] && continue                                    # an unknown mode becomes Standby
+    [[ -z "$v" && "$k" =~ ^(SUBTITLE|NOTES|BANDS|FLRIG|RIGOPTS|TWEAKS|I2CAUDIO|INTERFACE)$ ]] && continue
+    err="$( (validate "$k" "$v") 2>&1 )" || echo "${err#ERROR: }" > "$st/err-$kind-$id"
+  done < "$st/pairs"
+  echo "{\"ok\": true}"
+}
+
+# restore-list TOKEN: the unpacked backup, for the web page (JSON)
+cmd_restore_list() {
+  local t; t="$(restore_token "${1:-}")"
+  local st="${RESTORE_PREFIX}$t"
+  [[ -f "$st/items.json" ]] || die "this restore has expired: upload the backup again"
+  python3 -I - "$st" <<'PY'
+import json, os, sys
+st = sys.argv[1]
+items = json.load(open(os.path.join(st, "items.json")))
+for kind in ("users", "radios"):
+    for it in items[kind]:
+        ef = os.path.join(st, f"err-{kind}-{it['id']}")
+        if not it["error"] and os.path.isfile(ef):
+            it["error"] = open(ef).read().strip()
+        if kind == "users":
+            it["vals"]["WLPASS_SET"] = bool(it["vals"].get("WLPASS"))
+            it["vals"].pop("WLPASS", None); it["vals"].pop("NODEPASS", None)
+print(json.dumps(items))
+PY
+}
+
+cmd_restore_cancel() {
+  local t; t="$(restore_token "${1:-}")"
+  rm -rf "${RESTORE_PREFIX}$t" "${UPLOAD_PREFIX}$t.tar.gz"
+  echo "Restore cancelled"
+}
+
+# staged_pairs ST KIND ID: KEY\0VALUE\0 of one staged profile
+staged_pairs() {
+  local st="$1" kind="$2" id="$3" k i v w
+  while IFS= read -r -d '' k && IFS= read -r -d '' i && IFS= read -r -d '' v && IFS= read -r -d '' w; do
+    [[ "$k" == "$kind" && "$i" == "$id" ]] && printf '%s\0%s\0' "$v" "$w"
+  done < "$st/pairs"
+}
+
+# find_profile KIND NAME: id of an existing profile with that name (user: CALL + subtitle; radio: NAME)
+find_profile() {
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import json, sys
+kind, name, state = sys.argv[1], sys.argv[2].strip().lower(), json.loads(sys.argv[3])
+for p in state["users" if kind == "users" else "profiles"]:
+    key = (p.get("CALL", "") + "\t" + p.get("SUBTITLE", "")) if kind == "users" else p.get("NAME", "")
+    if key.strip().lower() == name:
+        print(p["id"]); break
+PY
+}
+
+# restore-apply TOKEN [--user SRCID new|overwrite MAIL(0|1) SUBTITLE]... [--radio SRCID new|overwrite NAME]...
+# Checks everything first; nothing changes unless every picked profile can be imported.
+cmd_restore_apply() {
+  local t; t="$(restore_token "${1:-}")"; shift
+  local st="${RESTORE_PREFIX}$t"
+  [[ -f "$st/items.json" ]] || die "this restore has expired: upload the backup again"
+  local -a uid=() umode=() umail=() uname=() rid=() rmode=() rname=()
+  while (($#)); do
+    case "$1" in
+      --user)  (($# >= 5)) || die "--user needs 4 values"
+               uid+=("$2"); umode+=("$3"); umail+=("$4"); uname+=("$5"); shift 5 ;;
+      --radio) (($# >= 4)) || die "--radio needs 3 values"
+               rid+=("$2"); rmode+=("$3"); rname+=("$4"); shift 4 ;;
+      *) die "unknown restore option '$1'" ;;
+    esac
+  done
+  (( ${#uid[@]} + ${#rid[@]} > 0 )) || die "pick at least one profile to restore"
+  take_lock
+  load_placeholders
+  local state; state="$(cmd_json)"
+  local out="$st/out"; rm -rf "$out"; mkdir -p "$out/users" "$out/radios"
+  local -a utarget=() rtarget=() ucall=()
+  local i k v target taken=" " key err
+  local -A V
+
+  # pass 1: build every .env in the work folder (validate() stops here on a bad value)
+  for i in "${!uid[@]}"; do
+    [[ "${umode[$i]}" =~ ^(new|overwrite)$ && "${umail[$i]}" =~ ^[01]$ ]] || die "bad restore options"
+    [[ "${uid[$i]}" =~ ^[a-z0-9-]{1,40}$ && -f "$st/users/${uid[$i]}/user.env" ]] || die "user profile '${uid[$i]}' isn't in this backup"
+    [[ -f "$st/err-users-${uid[$i]}" ]] && die "user profile '${uid[$i]}' can't be imported: $(cat "$st/err-users-${uid[$i]}")"
+    V=()
+    while IFS= read -r -d '' k && IFS= read -r -d '' v; do V[$k]="$v"; done < <(staged_pairs "$st" users "${uid[$i]}")
+    for k in $USER_KEYS; do printf -v "$k" '%s' "${V[$k]-}"; done
+    SUBTITLE="${uname[$i]}"; CALL="${CALL^^}"
+    validate CALL "$CALL"; validate SUBTITLE "$SUBTITLE"
+    key="$(printf '%s\t%s' "$CALL" "$SUBTITLE" | tr '[:upper:]' '[:lower:]')"
+    [[ "$taken" == *" u:$key "* ]] && die "two user profiles would both be called $CALL${SUBTITLE:+ ($SUBTITLE)}"
+    taken+="u:$key "
+    target="$(find_profile users "$CALL"$'\t'"$SUBTITLE" "$state")"
+    if [[ -n "$target" && "${umode[$i]}" != overwrite ]]; then
+      die "a user profile called $CALL${SUBTITLE:+ ($SUBTITLE)} already exists: change the name or tick Overwrite"
+    fi
+    # a password left out of the backup: keep the one on this DigiPi, else DigiPi's placeholder
+    for k in WLPASS NODEPASS; do
+      if [[ -z "${!k}" ]]; then
+        v=""
+        [[ -n "$target" ]] && v="$(. "$USERS/$target/user.env"; echo "${!k-}")"
+        local ph="PH_$k"; [[ -n "$v" ]] || v="${!ph}"
+        printf -v "$k" '%s' "$v"
+      fi
+    done
+    [[ "$DEFAULTMODE" == standby || -f "/etc/systemd/system/$DEFAULTMODE.service" ]] || DEFAULTMODE=standby
+    for k in $USER_KEYS; do
+      v="${!k-}"
+      case "$k" in
+        WLPASS|NODEPASS|DEFAULTMODE|SUBTITLE) [[ -z "$v" ]] && continue ;;
+      esac
+      validate "$k" "$v"
+    done
+    write_env "$out/users/$i.env" $USER_KEYS
+    utarget[$i]="$target"; ucall[$i]="$CALL"
+  done
+  for i in "${!rid[@]}"; do
+    [[ "${rmode[$i]}" =~ ^(new|overwrite)$ ]] || die "bad restore options"
+    [[ "${rid[$i]}" =~ ^[a-z0-9-]{1,40}$ && -f "$st/profiles/${rid[$i]}/profile.env" ]] || die "radio profile '${rid[$i]}' isn't in this backup"
+    [[ -f "$st/err-radios-${rid[$i]}" ]] && die "radio profile '${rid[$i]}' can't be imported: $(cat "$st/err-radios-${rid[$i]}")"
+    V=()
+    while IFS= read -r -d '' k && IFS= read -r -d '' v; do V[$k]="$v"; done < <(staged_pairs "$st" radios "${rid[$i]}")
+    for k in $PROFILE_KEYS; do printf -v "$k" '%s' "${V[$k]-}"; done
+    NAME="${rname[$i]}"
+    validate NAME "$NAME"
+    key="$(echo "$NAME" | tr '[:upper:]' '[:lower:]')"
+    [[ "$taken" == *" r:$key "* ]] && die "two radio profiles would both be called '$NAME'"
+    taken+="r:$key "
+    target="$(find_profile radios "$NAME" "$state")"
+    if [[ -n "$target" && "${rmode[$i]}" != overwrite ]]; then
+      die "a radio profile called '$NAME' already exists: change the name or tick Overwrite"
+    fi
+    for k in $PROFILE_KEYS; do
+      v="${!k-}"
+      [[ -z "$v" && "$k" =~ ^(NOTES|BANDS|FLRIG|RIGOPTS|TWEAKS|I2CAUDIO|INTERFACE)$ ]] && continue
+      validate "$k" "$v"
+    done
+    write_env "$out/radios/$i.env" $PROFILE_KEYS
+    rtarget[$i]="$target"
+  done
+
+  # the profile in use can only be replaced while no mode runs (it's rebuilt afterwards)
+  local rebuild=0
+  for i in "${!uid[@]}"; do [[ -n "${utarget[$i]}" && "${utarget[$i]}" == "$(active_user)" ]] && rebuild=1; done
+  for i in "${!rid[@]}"; do [[ -n "${rtarget[$i]}" && "${rtarget[$i]}" == "$(active_id)" ]] && rebuild=1; done
+  [[ $rebuild == 1 ]] && require_idle
+
+  # pass 2: put them in place
+  make_writable
+  local dir label call box f
+  for i in "${!uid[@]}"; do
+    target="${utarget[$i]}"
+    if [[ -z "$target" ]]; then target="$(slugify "${ucall[$i]}" "$USERS")"; label="new"; else label="replaced"; fi
+    mkdir -p "$USERS/$target"
+    cp "$out/users/$i.env" "$USERS/$target/user.env"
+    chown -R pi:pi "$USERS/$target"
+    SUBTITLE="${uname[$i]}"
+    info "User profile ${ucall[$i]}${SUBTITLE:+ ($SUBTITLE)}: $label"
+    call="${ucall[$i]}"
+    if [[ "${umail[$i]}" == 1 && -d "$st/mail/$call" ]]; then
+      # merged: mail already on this DigiPi stays, nothing is overwritten
+      for box in "$PAT_MAIL_SD/$call" "$PAT_MAIL_RUN/$call"; do
+        [[ "$box" == "$PAT_MAIL_RUN/"* && ! -d "$(dirname "$PAT_MAIL_RUN")" ]] && continue
+        for f in in out sent archive; do
+          mkdir -p "$box/$f"
+          [[ -d "$st/mail/$call/$f" ]] && cp -rn "$st/mail/$call/$f/." "$box/$f/"
+          chmod -R u=rwX,go=rX "$box/$f"
+        done
+        chown -R pi:pi "$box"
+      done
+      info "  Winlink mail for $call: merged ($(find "$st/mail/$call" -type f | wc -l) messages in the backup)"
+    fi
+  done
+  for i in "${!rid[@]}"; do
+    target="${rtarget[$i]}"
+    if [[ -z "$target" ]]; then target="$(slugify "${rname[$i]}")"; label="new"; else label="replaced"; fi
+    dir="$PROFILES/$target"
+    mkdir -p "$dir"
+    cp "$out/radios/$i.env" "$dir/profile.env"
+    if [[ -d "$st/profiles/${rid[$i]}/state" ]]; then
+      rm -rf "$dir/state"
+      cp -r "$st/profiles/${rid[$i]}/state" "$dir/state"
+      chmod -R u=rwX,go=rX "$dir/state"      # the work folder is private (700)
+    fi
+    chown -R pi:pi "$dir"
+    info "Radio profile '${rname[$i]}': $label"
+  done
+  restore_readonly
+  rm -rf "$st"
+  if [[ $rebuild == 1 ]]; then
+    info "A profile in use was replaced: rebuilding the configuration"
+    apply_active > /dev/null
+    info "Rebuilt"
+  fi
+}
+
 # init TEMPLATES_DIR: create the data dir; import current localize.env as the
 # station and the first profile. Does not change any DigiPi file.
 cmd_init() {
@@ -943,5 +1374,10 @@ case "$cmd" in
   init)    cmd_init "$@" ;;
   cleanup) cmd_cleanup ;;
   pat-sync) cmd_pat_sync ;;
-  *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  backup)         cmd_backup "$@" ;;
+  restore-stage)  cmd_restore_stage "$@" ;;
+  restore-list)   cmd_restore_list "$@" ;;
+  restore-apply)  cmd_restore_apply "$@" ;;
+  restore-cancel) cmd_restore_cancel "$@" ;;
+  *) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

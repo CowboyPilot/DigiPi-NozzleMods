@@ -140,6 +140,7 @@ uninstall() {
   sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" /etc/wireplumber 2>/dev/null || true
   local m; for m in $XARA_MODES $DIREWOLF_MODES; do sudo rmdir "/etc/systemd/system/${m}.service.d" 2>/dev/null || true; done
   sudo systemctl daemon-reload
+  sudo systemctl restart lighttpd 2>/dev/null || true
   rm -rf "$BACKUP_DIR"
   print_success "NozzleMods removed."
   if [[ -d "${NOZZLE_DIR}/radio/profiles" ]]; then
@@ -205,11 +206,21 @@ install_radio_profiles() {
 
   install_file "${SCRIPT_DIR}/bin/nozzle-radio" "${NOZZLE_DIR}/bin/nozzle-radio" 755
   install_file "${SCRIPT_DIR}/web/nozzle-radio.php" /var/www/html/nozzle-radio.php
+  install_file "${SCRIPT_DIR}/web/nozzle-radio-common.php" /var/www/html/nozzle-radio-common.php
+  install_file "${SCRIPT_DIR}/web/nozzle-backup.php" /var/www/html/nozzle-backup.php
   install_file "${SCRIPT_DIR}/radio/rig-presets.json" "${NOZZLE_DIR}/radio/rig-presets.json"
   install_file "${SCRIPT_DIR}/web/nozzle-radio-row.php" /var/www/html/nozzle-radio-row.php
   install_file "${SCRIPT_DIR}/web/nozzle-mods.js" /var/www/html/nozzle-mods.js
   install_file "${SCRIPT_DIR}/web/nozzle-rigctld.php" /var/www/html/nozzle-rigctld.php
   install_file "${SCRIPT_DIR}/web/nozzle-at578.php" /var/www/html/nozzle-at578.php
+  # lighttpd: request/reply bodies over 64 KB (profile backups) go to temp files: put them on the RAM disk
+  install_file "${SCRIPT_DIR}/system/lighttpd-nozzlemods.conf" /etc/lighttpd/conf-enabled/99-nozzlemods.conf
+  if sudo /usr/sbin/lighttpd -tt -f /etc/lighttpd/lighttpd.conf >/dev/null 2>&1; then
+    sudo systemctl restart lighttpd
+  else
+    sudo rm -f /etc/lighttpd/conf-enabled/99-nozzlemods.conf
+    print_warning "lighttpd didn't accept the upload setting: backups over 64 KB may fail to download or restore"
+  fi
 
   # Mixer levels belong to the radio profile: WirePlumber (JS8Call) must not reset the card's
   # mixer, and alsa-restore must not store the live levels at shutdown
