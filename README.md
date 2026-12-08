@@ -88,7 +88,7 @@ your computer or phone, and brings them back, onto the same DigiPi or another on
 
 <p>
 <img src="docs/images/backup.png" width="380" alt="Backup page: user profiles with their Winlink mail, radio profiles, Include Winlink password with a caution, Download backup">
-<img src="docs/images/restore.png" width="380" alt="Restore review: a radio profile whose name already exists is marked red; another set to Overwrite is marked amber">
+<img src="docs/images/restore.png" width="380" alt="Restore review: a radio profile whose name already exists is marked red; with Overwrite and Skip choices; another set to Overwrite is marked amber">
 </p>
 
 - **Back up:** tick the user and radio profiles to include, and for each user their **Winlink (Pat) mail**.
@@ -98,8 +98,8 @@ your computer or phone, and brings them back, onto the same DigiPi or another on
   the file, so keep the file somewhere safe. Restoring a backup without it keeps the password already on the
   DigiPi, or you enter it again in the user profile.
 - **Restore:** upload a backup, and DigiPi shows each profile in it with its main settings. Tick the ones to
-  import. If a name is already used on this DigiPi, it's marked: change the name, or tick **Overwrite** to
-  replace the profile here. Nothing changes until you press **Import**, and Cancel leaves everything as it was.
+  import. If a name is already used on this DigiPi, it's marked: change the name, pick **Overwrite** to
+  replace the profile here, or **Skip** to leave the one here as it is. Nothing changes until you press **Import**, and Cancel leaves everything as it was.
   Winlink mail is added to the callsign's mailbox; mail already there is kept. Overwriting the profile in use
   needs the running mode stopped first, and sets DigiPi up again like saving that profile does.
 - Restore only takes the files a backup is made of, and checks every setting the same way the Profiles page

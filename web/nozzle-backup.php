@@ -93,14 +93,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($act === 'import') {
       $args = ['restore-apply', $pt];
+      // a name already used here: dup = overwrite (replace the profile here) or skip (leave it, import nothing)
       foreach ((array)($_POST['u'] ?? []) as $id => $r) {
-        if (empty($r['pick'])) continue;
-        array_push($args, '--user', (string)$id, !empty($r['overwrite']) ? 'overwrite' : 'new',
+        if (empty($r['pick']) || ($r['dup'] ?? '') === 'skip') continue;
+        array_push($args, '--user', (string)$id, ($r['dup'] ?? '') === 'overwrite' ? 'overwrite' : 'new',
                    !empty($r['mail']) ? '1' : '0', trim((string)($r['name'] ?? '')));
       }
       foreach ((array)($_POST['r'] ?? []) as $id => $r) {
-        if (empty($r['pick'])) continue;
-        array_push($args, '--radio', (string)$id, !empty($r['overwrite']) ? 'overwrite' : 'new', trim((string)($r['name'] ?? '')));
+        if (empty($r['pick']) || ($r['dup'] ?? '') === 'skip') continue;
+        array_push($args, '--radio', (string)$id, ($r['dup'] ?? '') === 'overwrite' ? 'overwrite' : 'new', trim((string)($r['name'] ?? '')));
       }
       $out = nr($args, $ok);
       if ($ok) { $msg = trim($out); $done = true; $token = ''; }
@@ -166,8 +167,8 @@ DigiPi changes until you press Import. <a href="nozzle-radio.php">Back to Profil
 ?>
 <fieldset><legend>Restore</legend>
 <div class="note">Backup from <?= h($man['created'] ?? 'unknown date') ?><?= !empty($man['digipi']) ? ' (DigiPi ' . h($man['digipi']) . ')' : '' ?>.
-Tick what to import. A name that's already used here is marked: change it, or tick Overwrite to replace
-the profile on this DigiPi.</div>
+Tick what to import. A name that's already used here is marked: change it, pick Overwrite to replace
+the profile on this DigiPi, or Skip to leave it as it is.</div>
 <?php if ($running): ?>
   <div class="warn">Running now: <strong><?= h(implode(', ', $running)) ?></strong>. To overwrite a profile in use,
   stop it on the main screen first.</div>
@@ -189,7 +190,8 @@ the profile on this DigiPi.</div>
       <input type="text" maxlength="40" name="u[<?= h($id) ?>][name]" value="<?= h($v['SUBTITLE'] ?? '') ?>"
              class="nb-name" data-kind="u" data-prefix="<?= h(strtolower($call)) ?>">
       <div class="dupmsg"><span class="nb-dupt"></span>
-        <label class="nb-overl"><input type="checkbox" name="u[<?= h($id) ?>][overwrite]" value="1" class="nb-over"> Overwrite</label></div>
+        <span class="nb-overl"><label><input type="radio" name="u[<?= h($id) ?>][dup]" value="overwrite" class="nb-over"> Overwrite</label>
+        <label><input type="radio" name="u[<?= h($id) ?>][dup]" value="skip" class="nb-skip"> Skip</label></span></div>
       <div class="note"><?= h(user_summary($v)) ?></div>
       <div class="note">Winlink password: <?= !empty($v['WLPASS_SET']) ? 'included'
         : 'not in this backup (overwriting keeps the one on this DigiPi; a new profile needs it entered again)' ?></div>
@@ -214,7 +216,8 @@ the profile on this DigiPi.</div>
       <div class="sub">Name</div>
       <input type="text" maxlength="40" name="r[<?= h($id) ?>][name]" value="<?= h($v['NAME'] ?? '') ?>" class="nb-name" data-kind="r">
       <div class="dupmsg"><span class="nb-dupt"></span>
-        <label class="nb-overl"><input type="checkbox" name="r[<?= h($id) ?>][overwrite]" value="1" class="nb-over"> Overwrite</label></div>
+        <span class="nb-overl"><label><input type="radio" name="r[<?= h($id) ?>][dup]" value="overwrite" class="nb-over"> Overwrite</label>
+        <label><input type="radio" name="r[<?= h($id) ?>][dup]" value="skip" class="nb-skip"> Skip</label></span></div>
       <div class="note"><?= h(summary($v)) ?></div>
       <?php $apps = array_values(array_filter(array_map(fn($s) => $STATE_LABELS[$s] ?? null, $r['state'] ?? []))); ?>
       <div class="note">Saved settings: <?= $apps ? h(implode(', ', $apps)) : 'none' ?></div>
@@ -237,16 +240,19 @@ function nbKey(inp) {
 function nbCheck() {
   var names = document.querySelectorAll('.nb-name'), seen = {}, blocked = false;
   names.forEach(function (inp) {
-    var item = inp.closest('.item'), pick = item.querySelector('.nb-pick');
-    if (pick.checked) { var k = inp.dataset.kind + ':' + nbKey(inp); seen[k] = (seen[k] || 0) + 1; }
+    var item = inp.closest('.item'), pick = item.querySelector('.nb-pick'), skip = item.querySelector('.nb-skip');
+    if (pick.checked && !skip.checked) { var k = inp.dataset.kind + ':' + nbKey(inp); seen[k] = (seen[k] || 0) + 1; }
   });
   names.forEach(function (inp) {
     var item = inp.closest('.item'), pick = item.querySelector('.nb-pick'), msg = item.querySelector('.dupmsg'),
-        over = item.querySelector('.nb-over'), overl = item.querySelector('.nb-overl'), txt = item.querySelector('.nb-dupt');
-    var kind = inp.dataset.kind, key = nbKey(inp), have = NB_HAVE[kind][key], twice = pick.checked && seen[kind + ':' + key] > 1;
+        over = item.querySelector('.nb-over'), skip = item.querySelector('.nb-skip'),
+        overl = item.querySelector('.nb-overl'), txt = item.querySelector('.nb-dupt');
+    var kind = inp.dataset.kind, key = nbKey(inp), have = NB_HAVE[kind][key];
+    if (have === undefined) { over.checked = false; skip.checked = false; }   // renamed: nothing to choose
+    var twice = pick.checked && !skip.checked && seen[kind + ':' + key] > 1;
     var empty = kind === 'r' && inp.value.trim() === '';
     inp.classList.remove('dup', 'over'); msg.classList.remove('show', 'over');
-    item.classList.toggle('off', !pick.checked);
+    item.classList.toggle('off', !pick.checked || skip.checked);
     if (!pick.checked) return;
     if (empty) {
       txt.textContent = 'Enter a name.'; overl.style.display = 'none'; msg.classList.add('show'); inp.classList.add('dup'); blocked = true;
@@ -256,23 +262,27 @@ function nbCheck() {
     } else if (have !== undefined) {
       overl.style.display = '';
       msg.classList.add('show');
-      if (over.checked) {
+      if (skip.checked) {
+        txt.textContent = 'Skipped: the profile on this DigiPi stays as it is. ';
+      } else if (over.checked) {
         txt.textContent = 'Will replace the profile on this DigiPi' +
           (have === NB_ACTIVE[kind] ? ' (in use: DigiPi is set up again after importing). ' : '. ');
         msg.classList.add('over'); inp.classList.add('over');
       } else {
-        txt.textContent = (kind === 'u' ? 'A user profile' : 'A radio profile') + ' with this name already exists. Change the name, or ';
+        txt.textContent = (kind === 'u' ? 'A user profile' : 'A radio profile') + ' with this name already exists. Change the name, or pick: ';
         inp.classList.add('dup'); blocked = true;
       }
-    } else {
-      over.checked = false;
     }
   });
-  var any = document.querySelectorAll('.nb-pick:checked').length > 0;
+  var any = false;
+  document.querySelectorAll('.nb-pick:checked').forEach(function (p) {
+    var sk = p.closest('.item').querySelector('.nb-skip');
+    if (!sk || !sk.checked) any = true;
+  });
   document.getElementById('nb-go').disabled = blocked || !any;
 }
 document.querySelectorAll('.nb-name').forEach(function (e) { e.addEventListener('input', nbCheck); });
-document.querySelectorAll('.nb-pick, .nb-over').forEach(function (e) { e.addEventListener('change', nbCheck); });
+document.querySelectorAll('.nb-pick, .nb-over, .nb-skip').forEach(function (e) { e.addEventListener('change', nbCheck); });
 document.getElementById('nb-import').addEventListener('submit', function (e) {
   if (nbCancel) return;
   nbBusy('Importing...', 'Setting up the profiles you picked.', -1);
