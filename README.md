@@ -86,7 +86,8 @@ doesn't start it on slower boards.
 The installer adds [Xara](https://github.com/CowboyPilot/xara) 1.3.0 (a VARA-compatible HF/FM modem):
 `xara`, `xara-keygen` and `xara-monitor` go in `/usr/local/bin`. DigiPi already has the Xara FM and
 Xara HF modes, so their switches appear on the main screen once it's installed. Your callsign, PTT and
-VARA registration come from your profiles. Uninstalling removes the binaries.
+VARA registration come from your profiles. When the radio is keyed through rigctld, switching Xara on waits
+(up to 10 s) until rigctld answers, so Xara connects on the first try. Uninstalling removes the binaries.
 
 > **About `xara-keygen`:** it is not a license key generator. It generates encoding table keys: the
 > waveform "keying" tables Xara uses, built from a name you choose, so a group of stations using the same
