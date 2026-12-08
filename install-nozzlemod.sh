@@ -253,8 +253,7 @@ install_radio_profiles() {
   if [[ -f /var/cache/digipi/localized.txt ]]; then
     status_ok "User and radio profiles: \"Change profiles\" and \"Backup / restore\" on the main screen"
   else
-    status_ok "User and radio profiles ready. DigiPi isn't set up yet: after the restart, use Initialize, or"
-    STATUS+=("  Restore from Backup to bring back profiles saved with NozzleMods")
+    status_ok "User and radio profiles ready. DigiPi isn't set up yet: after the restart, use Initialize, or Restore from Backup to bring back profiles saved with NozzleMods"
   fi
   if [[ $first_time -eq 1 && -f /var/cache/digipi/localized.txt ]]; then
     print_info "Your current DigiPi settings were imported as a user and a radio profile."
@@ -307,9 +306,10 @@ finish() {
     print_warning "Not restarting (dev). The filesystem stays writable until the next reboot."; return 0
   fi
   echo
-  echo "DigiPi now restarts to finish. This puts the SD card back to read-only and starts everything fresh,"
-  echo "so nothing is left running from before. This window (the Shell page or SSH) will disconnect:"
-  echo "open the DigiPi web page again in a minute or two."
+  # one line per paragraph: the terminal wraps it (the Shell page is narrow)
+  echo "DigiPi now restarts to finish. This puts the SD card back to read-only and starts everything fresh, so nothing is left running from before."
+  echo
+  echo "This window (the Shell page or SSH) will disconnect. Open the DigiPi web page again in a minute or two."
   echo
   if (: </dev/tty) 2>/dev/null; then       # stdin is the curl pipe: ask the terminal itself
     echo -ne "${YELLOW}Press any key to restart DigiPi...${NC}"
