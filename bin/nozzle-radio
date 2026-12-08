@@ -289,11 +289,32 @@ radio_card_name() {
 # argument"), so point it at the radio's card. It matches part of the device name; a comma in the value
 # breaks its config. Output stays the system default (so Force 44.1kHz Audio still applies to it).
 app_audio_defaults() {
-  local conf=/home/pi/config/Data2G/data2g.conf card
+  data2g_input /home/pi/config/Data2G/data2g.conf \
+    || info "No sound card found yet: Data2G picks its input when it starts"
+}
+
+# data2g_input CONF: an empty input_device -> the radio's card (one the user picked is kept). Rewritten in
+# place, so the file keeps its owner (Data2G saves its own settings as pi). 1 = no sound card.
+data2g_input() {
+  local conf="$1" card
   [[ -f "$conf" ]] || return 0
+  grep -q '^input_device=$' "$conf" || return 0
   card="$(radio_card_name)"
-  [[ -n "$card" ]] || { info "No sound card found: Data2G input left as it is"; return 0; }
-  sed -i "s|^input_device=.*|input_device=$card|" "$conf"
+  [[ -n "$card" ]] || return 1
+  local tmp; tmp="$(mktemp)"
+  sed "s|^input_device=\$|input_device=$card|" "$conf" > "$tmp" && cat "$tmp" > "$conf"
+  rm -f "$tmp"
+}
+
+# data2g-input: run when Data2G starts (system/data2g-audio.conf). A profile switch made while the radio
+# was off (no sound card yet) leaves the input empty, which Data2G can't open: fill it in now.
+cmd_data2g_input() {
+  local conf=/home/pi/.config/Data2G/data2g.conf
+  if data2g_input "$conf"; then
+    grep -q '^input_device=$' "$conf" 2>/dev/null || echo "Data2G input: $(sed -n 's/^input_device=//p' "$conf")"
+  else
+    echo "No sound card found: is the radio on? Data2G can't open its input"
+  fi
 }
 
 # Mixer levels, kept apart from app settings. /var/lib/alsa/asound.state is what ALSA restores at boot and
@@ -1392,7 +1413,7 @@ for a in "$@"; do [[ "$a" == --force ]] && FORCE=1 || args+=("$a"); done
 set -- "${args[@]+"${args[@]}"}"
 
 cmd="${1:-}"; shift || true
-[[ "$cmd" == init || -z "$cmd" ]] || ensure_users
+[[ "$cmd" == init || "$cmd" == data2g-input || -z "$cmd" ]] || ensure_users
 case "$cmd" in
   json)    cmd_json ;;
   use)     cmd_use "$@" ;;
@@ -1413,6 +1434,7 @@ case "$cmd" in
   restore-stage)  cmd_restore_stage "$@" ;;
   restore-list)   cmd_restore_list "$@" ;;
   restore-apply)  cmd_restore_apply "$@" ;;
+  data2g-input)   cmd_data2g_input ;;
   restore-cancel) cmd_restore_cancel "$@" ;;
   *) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

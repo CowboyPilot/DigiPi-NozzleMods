@@ -77,8 +77,9 @@ screen before you open the app, or set the app up to control the radio directly 
 press Save Configuration so that radio keeps it).
 
 Data2G's input is set to the radio's sound card (the first USB card, else card 0) each time a profile is
-applied, because Data2G can't open "(system default)" as an input. Its output stays on the system default, so
-Force 44.1kHz Audio still applies. Data2G's settings aren't saved per radio yet: changes made in its own
+applied, because Data2G can't open "(system default)" as an input. If the radio was off at that moment, Data2G
+fills it in when it starts. Leave its output on the system default: with Force 44.1kHz Audio, picking the radio's
+card as Data2G's output runs the card at 48 kHz, which a 44.1 kHz-only radio (FT-710) can't take. Data2G's settings aren't saved per radio yet: changes made in its own
 settings page are reset when you save or switch a profile.
 
 Works on a fresh DigiPi or one that's already been initialized (version 2.3-Beta5).

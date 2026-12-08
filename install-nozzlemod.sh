@@ -30,6 +30,7 @@ MANIFEST="${BACKUP_DIR}/manifest.txt"   # one installed path per line
 WP_CONF="/etc/wireplumber/wireplumber.conf.d/nozzlemods-softmixer.conf"   # system-wide: read even before rc.local builds ~/.config
 ALSA_DROPIN="/etc/systemd/system/alsa-restore.service.d/nozzlemods.conf"
 PAT_DROPIN="/etc/systemd/system/pat.service.d/nozzlemods-mail.conf"
+DATA2G_DROPIN="/etc/systemd/system/data2g.service.d/nozzlemods-audio.conf"
 XARA_MODES="xarahf xarafm"   # each gets /etc/systemd/system/<mode>.service.d/nozzlemods-retry.conf
 DIREWOLF_MODES="tnc tnc300b digipeater tracker node winlinkrms"   # each gets .../<mode>.service.d/nozzlemods-rigctld.conf
 
@@ -145,7 +146,7 @@ uninstall() {
   done < "$MANIFEST"
   status_ok "Put back $nrest DigiPi files and removed $nrem NozzleMods files (Xara, AT-D578 rigctld, pages, settings)"
   # folders we made for the WirePlumber setting and the alsa-restore drop-in (only if empty)
-  sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" /etc/wireplumber 2>/dev/null || true
+  sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" "$(dirname "$DATA2G_DROPIN")" /etc/wireplumber 2>/dev/null || true
   local m; for m in $XARA_MODES $DIREWOLF_MODES; do sudo rmdir "/etc/systemd/system/${m}.service.d" 2>/dev/null || true; done
   sudo systemctl daemon-reload
   rm -rf "$BACKUP_DIR"
@@ -242,6 +243,8 @@ install_radio_profiles() {
     install_file "${SCRIPT_DIR}/system/$u" "/etc/systemd/system/$u"
   done
   install_file "${SCRIPT_DIR}/system/pat-mail-save.conf" "$PAT_DROPIN"
+  # Data2G picks the radio's sound card as its input when it starts, if a profile switch couldn't
+  install_file "${SCRIPT_DIR}/system/data2g-audio.conf" "$DATA2G_DROPIN"
   sudo systemctl daemon-reload
   sudo systemctl enable --now nozzle-pat-mail-shutdown.service >/dev/null 2>&1 \
     || print_warning "Couldn't enable the Pat mail shutdown save"
