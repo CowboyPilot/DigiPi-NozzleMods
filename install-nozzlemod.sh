@@ -45,7 +45,7 @@ XARA_BINS="xara xara-keygen xara-monitor"
 # which stays; a radio profile's "AT-D578 rigctld" tweak points rigctld.service at it.
 # Pinned: bump commit and checksum together.
 ATD578_COMMIT="e861f6612"
-ATD578_URL="https://github.com/CowboyPilot/Hamlib/releases/download/rigctld-atd578-${ATD578_COMMIT:0:7}/rigctld-atd578-armhf-trixie-${ATD578_COMMIT}.tar.xz"
+ATD578_URL="https://github.com/CowboyPilot/DigiPi-NozzleMods/releases/download/rigctld-atd578-${ATD578_COMMIT:0:7}/rigctld-atd578-armhf-trixie-${ATD578_COMMIT}.tar.xz"
 ATD578_SHA256="a0cf5a38dba6c7c01dad638e2fd4033c3df8441ac451639570fb598c3ba10aa0"
 
 RED='\033[1;31m'; GREEN='\033[1;32m'; YELLOW='\033[1;33m'; BLUE='\033[1;34m'; NC='\033[0m'

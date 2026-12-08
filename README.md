@@ -84,10 +84,11 @@ VARA registration come from your profiles. Uninstalling removes the binaries.
 ## AnyTone AT-D578 rigctld
 
 DigiPi's Hamlib 4.7.2 has an early AT-D578 driver. The rewritten one (Hamlib/Hamlib#2088) is only in
-Hamlib 5.0, which isn't released yet. The installer adds a self-contained build of it from
-[CowboyPilot/Hamlib](https://github.com/CowboyPilot/Hamlib/releases) as `/usr/local/bin/rigctld-atd578` (and
-`rigctl-atd578`), next to DigiPi's own rigctld, which stays as it is. The download is checked against a pinned
-SHA-256.
+Hamlib 5.0, which isn't released yet. The installer adds a self-contained build of it, made from
+[CowboyPilot/Hamlib](https://github.com/CowboyPilot/Hamlib), as `/usr/local/bin/rigctld-atd578` (and
+`rigctl-atd578`), next to DigiPi's own rigctld, which stays as it is. The build is downloaded from this repo's
+[releases](https://github.com/CowboyPilot/DigiPi-NozzleMods/releases), so it only changes when NozzleMods moves
+to a newer tested one, and it is checked against a pinned SHA-256.
 
 Turn on **AT-D578 rigctld** in a radio profile (picking the AnyTone AT-D578, rig 37001, does it for you) and,
 for that radio:
