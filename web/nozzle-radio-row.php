@@ -72,6 +72,19 @@ $nr_manualline = $nr_manual
 $nr_rigline = '<tr class="nr-rigctld"><td colspan=3>'
    . '<form action="/nozzle-rigctld.php" method="post" style="margin:6px 0 0 0">'
    . '<strong>rigctld</strong>: ' . $nr_status . ' ' . $nr_buttons . $nr_manualline . '</form></td></tr>';
+// not set up yet (DigiPi's Initialize link shows below): say NozzleMods is installed, and offer to set up
+// from a backup instead (nozzle-mods.js puts that link next to Initialize)
+if (!file_exists('/var/cache/digipi/localized.txt')) {
+  echo '<tr><td colspan=3>'
+     . '<div class="nr-profile" style="border: 1px solid #bbb; border-radius: 4px; padding: 6px 8px; margin: 6px 0;">'
+     . '<strong>NozzleMods installed.</strong> Set DigiPi up with <strong>Initialize</strong>, or bring your user and radio '
+     . 'profiles back from a NozzleMods backup with <strong>Restore from Backup</strong>.'
+     . '<a class="nr-restore" href="/nozzle-backup.php" target="radio" title="Set DigiPi up from a NozzleMods profile backup" hidden>'
+     . '<font color="#33dd33"><strong>Restore from Backup</strong></font></a>'
+     . '</div></td></tr>'
+     . '<script src="/nozzle-mods.js"></script>';
+  return;
+}
 echo $nr_rigline
    . '<tr><td colspan=3>'
    . '<div class="nr-profile" style="border: 1px solid #bbb; border-radius: 4px; padding: 6px 8px; margin: 6px 0;">'

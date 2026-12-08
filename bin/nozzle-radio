@@ -40,6 +40,7 @@
 #   nozzle-radio restore-stage TOKEN      check and unpack /tmp/nozzle-upload-TOKEN.tar.gz
 #   nozzle-radio restore-list TOKEN       what that backup holds (JSON)
 #   nozzle-radio restore-apply TOKEN [--user SRCID new|overwrite 0|1 SUBTITLE]... [--radio SRCID new|overwrite NAME]...
+#                       [--use-user SRCID] [--use-radio SRCID]   make those the profiles in use afterwards
 #   nozzle-radio restore-cancel TOKEN     drop an unpacked backup
 ################################################################################
 
@@ -1172,14 +1173,18 @@ PY
 }
 
 # restore-apply TOKEN [--user SRCID new|overwrite MAIL(0|1) SUBTITLE]... [--radio SRCID new|overwrite NAME]...
+#               [--use-user SRCID] [--use-radio SRCID]: switch to those imported profiles and rebuild
 # Checks everything first; nothing changes unless every picked profile can be imported.
 cmd_restore_apply() {
   local t; t="$(restore_token "${1:-}")"; shift
   local st="${RESTORE_PREFIX}$t"
   [[ -f "$st/items.json" ]] || die "this restore has expired: upload the backup again"
   local -a uid=() umode=() umail=() uname=() rid=() rmode=() rname=()
+  local useu="" user_r=""
   while (($#)); do
     case "$1" in
+      --use-user)  (($# >= 2)) || die "--use-user needs a value"; useu="$2"; shift 2 ;;
+      --use-radio) (($# >= 2)) || die "--use-radio needs a value"; user_r="$2"; shift 2 ;;
       --user)  (($# >= 5)) || die "--user needs 4 values"
                uid+=("$2"); umode+=("$3"); umail+=("$4"); uname+=("$5"); shift 5 ;;
       --radio) (($# >= 4)) || die "--radio needs 3 values"
@@ -1188,6 +1193,12 @@ cmd_restore_apply() {
     esac
   done
   (( ${#uid[@]} + ${#rid[@]} > 0 )) || die "pick at least one profile to restore"
+  # --use-user / --use-radio SRCID: make that imported profile the one in use afterwards
+  local useui="" useri=""
+  for i in "${!uid[@]}"; do [[ "${uid[$i]}" == "$useu" ]] && useui=$i; done
+  for i in "${!rid[@]}"; do [[ "${rid[$i]}" == "$user_r" ]] && useri=$i; done
+  [[ -z "$useu" || -n "$useui" ]] && [[ -z "$user_r" || -n "$useri" ]] \
+    || die "the profile to use afterwards has to be one of the profiles being imported"
   take_lock
   load_placeholders
   local state; state="$(cmd_json)"
@@ -1262,7 +1273,9 @@ cmd_restore_apply() {
   local rebuild=0
   for i in "${!uid[@]}"; do [[ -n "${utarget[$i]}" && "${utarget[$i]}" == "$(active_user)" ]] && rebuild=1; done
   for i in "${!rid[@]}"; do [[ -n "${rtarget[$i]}" && "${rtarget[$i]}" == "$(active_id)" ]] && rebuild=1; done
+  [[ -n "$useui$useri" ]] && rebuild=1
   [[ $rebuild == 1 ]] && require_idle
+  local olduser oldradio; olduser="$(active_user)"; oldradio="$(active_id)"
 
   # pass 2: put them in place
   make_writable
@@ -1270,6 +1283,7 @@ cmd_restore_apply() {
   for i in "${!uid[@]}"; do
     target="${utarget[$i]}"
     if [[ -z "$target" ]]; then target="$(slugify "${ucall[$i]}" "$USERS")"; label="new"; else label="replaced"; fi
+    utarget[$i]="$target"
     mkdir -p "$USERS/$target"
     cp "$out/users/$i.env" "$USERS/$target/user.env"
     chown -R pi:pi "$USERS/$target"
@@ -1293,6 +1307,7 @@ cmd_restore_apply() {
   for i in "${!rid[@]}"; do
     target="${rtarget[$i]}"
     if [[ -z "$target" ]]; then target="$(slugify "${rname[$i]}")"; label="new"; else label="replaced"; fi
+    rtarget[$i]="$target"
     dir="$PROFILES/$target"
     mkdir -p "$dir"
     cp "$out/radios/$i.env" "$dir/profile.env"
@@ -1304,10 +1319,30 @@ cmd_restore_apply() {
     chown -R pi:pi "$dir"
     info "Radio profile '${rname[$i]}': $label"
   done
+  if [[ -n "$useui" ]]; then
+    echo "${utarget[$useui]}" > "$DATA/active-user"; chown pi:pi "$DATA/active-user"
+    info "Using user profile ${ucall[$useui]}${uname[$useui]:+ (${uname[$useui]})}"
+  fi
+  if [[ -n "$useri" ]]; then
+    echo "${rtarget[$useri]}" > "$DATA/active"; chown pi:pi "$DATA/active"
+    info "Using radio profile '${rname[$useri]}'"
+  fi
+  # Not initialized yet: the profiles the installer made from DigiPi's blank settings (placeholder
+  # callsign, "My radio") are only stand-ins, so drop them once restored ones replace them
+  if [[ ! -f /var/cache/digipi/localized.txt ]]; then
+    if [[ -n "$useui" && -n "$olduser" && "$olduser" != "$(active_user)" && -f "$USERS/$olduser/user.env" ]] \
+       && [[ "$(. "$USERS/$olduser/user.env"; echo "$CALL")" == "$PH_CALL" ]]; then
+      rm -rf "${USERS:?}/$olduser"; info "Removed the blank user profile $PH_CALL"
+    fi
+    if [[ -n "$useri" && "$oldradio" == my-radio && "$(active_id)" != my-radio && -f "$PROFILES/my-radio/profile.env" ]] \
+       && grep -q "^NOTES=.*Imported.*from.*current.*DigiPi.*settings" "$PROFILES/my-radio/profile.env"; then
+      rm -rf "${PROFILES:?}/my-radio"; info "Removed the blank radio profile 'My radio'"
+    fi
+  fi
   restore_readonly
   rm -rf "$st"
   if [[ $rebuild == 1 ]]; then
-    info "A profile in use was replaced: rebuilding the configuration"
+    info "Setting DigiPi up with the profiles in use"
     apply_active > /dev/null
     info "Rebuilt"
   fi
@@ -1379,5 +1414,5 @@ case "$cmd" in
   restore-list)   cmd_restore_list "$@" ;;
   restore-apply)  cmd_restore_apply "$@" ;;
   restore-cancel) cmd_restore_cancel "$@" ;;
-  *) sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

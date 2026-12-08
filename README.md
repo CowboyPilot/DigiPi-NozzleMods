@@ -12,7 +12,11 @@ curl -fsSL https://raw.githubusercontent.com/CowboyPilot/DigiPi-NozzleMods/main/
 
 The installer makes the filesystem writable (`sudo remount`) itself, backs up every DigiPi file before changing
 it, and reboots at the end, which returns the filesystem to read-only. Stop any running mode first. Run the same
-line again later to update.
+line again later to update. The new web server setting takes effect at that reboot (with `--no-reboot`, the web
+server restarts a few seconds after the installer ends, which closes the Shell page).
+
+On a DigiPi that hasn't been set up yet, the main screen then says **NozzleMods installed**, and offers
+**Restore from Backup** next to DigiPi's **Initialize** link (see [Backup and restore](#backup-and-restore)).
 
 To remove NozzleMods:
 
@@ -102,6 +106,10 @@ your computer or phone, and brings them back, onto the same DigiPi or another on
   replace the profile here, or **Skip** to leave the one here as it is. Nothing changes until you press **Import**, and Cancel leaves everything as it was.
   Winlink mail is added to the callsign's mailbox; mail already there is kept. Overwriting the profile in use
   needs the running mode stopped first, and sets DigiPi up again like saving that profile does.
+- **Use after importing:** pick a restored user and radio profile to switch to once the import is done. On a
+  DigiPi that hasn't been set up yet (fresh SD card), **Restore from Backup** next to Initialize opens this page
+  with the first ones already picked: Import sets DigiPi up with them instead of Initialize (the Initialize
+  link goes away, and the blank profiles the installer made are removed). Then restart DigiPi when it asks.
 - Restore only takes the files a backup is made of, and checks every setting the same way the Profiles page
   does, so a damaged or edited file is refused rather than half imported.
 

@@ -140,7 +140,7 @@ uninstall() {
   sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" /etc/wireplumber 2>/dev/null || true
   local m; for m in $XARA_MODES $DIREWOLF_MODES; do sudo rmdir "/etc/systemd/system/${m}.service.d" 2>/dev/null || true; done
   sudo systemctl daemon-reload
-  sudo systemctl restart lighttpd 2>/dev/null || true
+  RESTART_WEB=1
   rm -rf "$BACKUP_DIR"
   print_success "NozzleMods removed."
   if [[ -d "${NOZZLE_DIR}/radio/profiles" ]]; then
@@ -215,8 +215,10 @@ install_radio_profiles() {
   install_file "${SCRIPT_DIR}/web/nozzle-at578.php" /var/www/html/nozzle-at578.php
   # lighttpd: request/reply bodies over 64 KB (profile backups) go to temp files: put them on the RAM disk
   install_file "${SCRIPT_DIR}/system/lighttpd-nozzlemods.conf" /etc/lighttpd/conf-enabled/99-nozzlemods.conf
+  # Not restarted here: the Shell link on the DigiPi page runs inside lighttpd, so restarting it would
+  # kill this installer. finish() reboots, or restarts lighttpd last with --no-reboot.
   if sudo /usr/sbin/lighttpd -tt -f /etc/lighttpd/lighttpd.conf >/dev/null 2>&1; then
-    sudo systemctl restart lighttpd
+    RESTART_WEB=1
   else
     sudo rm -f /etc/lighttpd/conf-enabled/99-nozzlemods.conf
     print_warning "lighttpd didn't accept the upload setting: backups over 64 KB may fail to download or restore"
@@ -280,9 +282,17 @@ bootstrap() {
 
 # Reboot at the end: it returns the filesystem to read-only and starts everything fresh
 REBOOT=1
+RESTART_WEB=0
 finish() {
   if [[ $REBOOT -eq 0 ]]; then
-    print_warning "Not rebooting (--no-reboot). Reboot to return the filesystem to read-only."; return 0
+    print_warning "Not rebooting (--no-reboot). Reboot to return the filesystem to read-only."
+    if [[ $RESTART_WEB -eq 1 ]]; then
+      # detached and delayed, so this script ends first even when run from the web Shell page
+      print_info "Restarting the web server in 5 seconds (the web Shell page will disconnect)."
+      sudo systemd-run --quiet --on-active=5 /bin/systemctl restart lighttpd \
+        || print_warning "Couldn't schedule the web server restart: reboot or run: sudo systemctl restart lighttpd"
+    fi
+    return 0
   fi
   print_info "Rebooting in 10 seconds to finish (Ctrl-C to reboot later yourself)..."
   sleep 10

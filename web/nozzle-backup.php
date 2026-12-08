@@ -54,7 +54,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['upload'])) {
 }
 
 // ---------------------------------------------------------------- actions
-$msg = ''; $ok = true; $done = false;
+$msg = ''; $ok = true; $done = false; $setupDone = false;
+$localized = file_exists('/var/cache/digipi/localized.txt');
 $token = $_GET['restore'] ?? '';
 if (!token_ok($token)) $token = '';
 
@@ -85,6 +86,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     @unlink($path);
     exit;
   }
+  // after restoring onto a DigiPi that wasn't set up yet: restart, like DigiPi's Initialize asks for
+  if ($act === 'restart') {
+    shell_exec('sudo /sbin/shutdown -r 0');
+    $msg = 'DigiPi is restarting. Open the main screen again in a minute or two.'; $done = true;
+  }
   $pt = $_POST['token'] ?? '';
   if (token_ok($pt)) {
     if ($act === 'cancel') {
@@ -103,8 +109,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($r['pick']) || ($r['dup'] ?? '') === 'skip') continue;
         array_push($args, '--radio', (string)$id, ($r['dup'] ?? '') === 'overwrite' ? 'overwrite' : 'new', trim((string)($r['name'] ?? '')));
       }
+      // profiles to use afterwards: only ones actually being imported
+      foreach (['useu' => ['--user', '--use-user'], 'user' => ['--radio', '--use-radio']] as $f => [$opt, $use]) {
+        $want = (string)($_POST[$f] ?? '');
+        if ($want === '') continue;
+        for ($i = 2; $i < count($args) - 1; $i++) if ($args[$i] === $opt && $args[$i + 1] === $want) { array_push($args, $use, $want); break; }
+      }
+      $wasLocalized = $localized;
       $out = nr($args, $ok);
-      if ($ok) { $msg = trim($out); $done = true; $token = ''; }
+      if ($ok) { $msg = trim($out); $done = true; $token = ''; $setupDone = !$wasLocalized && file_exists('/var/cache/digipi/localized.txt'); }
       else     { $msg = nr_error($out); $token = $pt; }
     }
   }
@@ -156,6 +169,11 @@ DigiPi changes until you press Import. <a href="nozzle-radio.php">Back to Profil
 
 <?php if ($msg !== ''): ?>
   <div class="msg <?= $ok ? '' : 'err' ?>"><?= h($msg) ?></div>
+<?php endif; ?>
+<?php if ($setupDone): ?>
+  <div class="warn">DigiPi is now set up with the restored profiles. Restart it for every setting to take effect.</div>
+  <form method="post" action="nozzle-backup.php"><input type="hidden" name="action" value="restart">
+  <p><button type="submit">Restart DigiPi</button></p></form>
 <?php endif; ?>
 <?php if ($done): ?>
   <p><a href="nozzle-radio.php">Back to Profiles</a> &middot; <a href="/">Main screen</a></p>
@@ -225,6 +243,24 @@ the profile on this DigiPi, or Skip to leave it as it is.</div>
   </div>
 <?php endforeach; endif; ?>
 
+<div class="sub"><strong>Use after importing</strong></div>
+<?php if (!$localized): ?>
+  <div class="warn">This DigiPi hasn't been set up yet. Pick the user and radio profile to use, and Import sets
+  DigiPi up with them instead of Initialize.</div>
+<?php endif; ?>
+<?php $firstOk = function ($list) { foreach ($list as $x) if ($x['error'] === '') return $x['id']; return ''; }; ?>
+<?php foreach (['useu' => ['User', 'users', 'u'], 'user' => ['Radio', 'radios', 'r']] as $f => [$label, $list, $kind]):
+  $def = $localized ? '' : $firstOk($staged[$list]); ?>
+  <div class="opt"><?= $label ?>: <select name="<?= $f ?>" class="nb-use" data-kind="<?= $kind ?>">
+    <option value=""><?= $localized ? 'keep the one in use now' : 'none (set up later)' ?></option>
+    <?php foreach ($staged[$list] as $x): if ($x['error'] !== '') continue; $v = $x['vals'];
+      $txt = $kind === 'u' ? strtoupper($v['CALL'] ?? '') . (($v['SUBTITLE'] ?? '') !== '' ? ' (' . $v['SUBTITLE'] . ')' : '') : ($v['NAME'] ?? $x['id']); ?>
+      <option value="<?= h($x['id']) ?>" <?= $x['id'] === $def ? 'selected' : '' ?>><?= h($txt) ?></option>
+    <?php endforeach; ?>
+  </select></div>
+<?php endforeach; ?>
+<div class="note">Picking one switches DigiPi to it after the import, like on the Profiles page (stop the running mode first).</div>
+
 <p><button type="submit" id="nb-go">Import</button>
    <button type="submit" name="action" value="cancel" formnovalidate onclick="nbCancel=true">Cancel</button></p>
 </form>
@@ -273,6 +309,15 @@ function nbCheck() {
         inp.classList.add('dup'); blocked = true;
       }
     }
+  });
+  document.querySelectorAll('.nb-use').forEach(function (sel) {
+    Array.prototype.forEach.call(sel.options, function (o) {
+      if (!o.value) return;
+      var pick = document.querySelector('input[name="' + sel.dataset.kind + '[' + o.value + '][pick]"]');
+      var sk = pick && pick.closest('.item').querySelector('.nb-skip');
+      o.disabled = !pick || !pick.checked || !!(sk && sk.checked);
+      if (o.disabled && o.selected) sel.value = '';
+    });
   });
   var any = false;
   document.querySelectorAll('.nb-pick:checked').forEach(function (p) {

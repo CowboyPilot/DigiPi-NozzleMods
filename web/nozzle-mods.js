@@ -32,8 +32,17 @@
     var sysinfo = document.querySelector('a[href*="sysinfo.php"]');
     var linkTable = sysinfo && sysinfo.closest('table');
     if (!linkTable) return;
+    // DigiPi not set up yet: its Initialize row stays as it is, with our Restore from Backup next to it
+    var init = linkTable.querySelector('a[href="/setup.php"]');
+    var initRow = init && init.closest('tr');
+    var restore = linkTable.querySelector('a.nr-restore');
+    if (init && restore) {
+      init.parentNode.insertBefore(document.createTextNode(' \u00a0\u00b7\u00a0 '), init.nextSibling);
+      init.parentNode.insertBefore(restore, init.nextSibling.nextSibling);
+      restore.hidden = false;
+    }
     var links = Array.prototype.slice.call(linkTable.querySelectorAll('a'))
-      .filter(function (a) { return !a.closest('.nr-profile'); });
+      .filter(function (a) { return !a.closest('.nr-profile') && !(initRow && initRow.contains(a)); });
     var used = [];
 
     document.querySelectorAll('input.switch-input[type=checkbox]').forEach(function (box) {
@@ -63,7 +72,7 @@
     profileRow = profileRow && profileRow.closest('tr');
     var rigRow = linkTable.querySelector('tr.nr-rigctld');
     Array.prototype.slice.call(linkTable.rows).forEach(function (tr) {
-      if (tr !== profileRow && tr !== rigRow && (tr.querySelector('a') || !tr.textContent.trim())) tr.remove();
+      if (tr !== profileRow && tr !== rigRow && tr !== initRow && (tr.querySelector('a') || !tr.textContent.trim())) tr.remove();
     });
     var body = linkTable.tBodies[0] || linkTable;
     for (var i = 0; i < keep.length; i += 3) {
