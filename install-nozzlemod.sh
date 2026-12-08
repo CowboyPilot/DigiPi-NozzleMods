@@ -44,9 +44,9 @@ XARA_BINS="xara xara-keygen xara-monitor"
 # AT-D578 backend (Hamlib/Hamlib#2088, not in DigiPi's 4.7.2). Installed next to the stock rigctld,
 # which stays; a radio profile's "AT-D578 rigctld" tweak points rigctld.service at it.
 # Pinned: bump commit and checksum together.
-ATD578_COMMIT="e98f0444e"
+ATD578_COMMIT="03271d68a"
 ATD578_URL="https://github.com/CowboyPilot/Hamlib/releases/download/rigctld-atd578-${ATD578_COMMIT:0:7}/rigctld-atd578-armhf-trixie-${ATD578_COMMIT}.tar.xz"
-ATD578_SHA256="b78e5cb1671c15e1931ee4ff425b9b9a297bdfc3525bdfb127410819f5c32796"
+ATD578_SHA256="7c2651195166625210c99152f73cf3f9d8e022ab37be3b5d52edeecf73ad0a1a"
 
 RED='\033[1;31m'; GREEN='\033[1;32m'; YELLOW='\033[1;33m'; BLUE='\033[1;34m'; NC='\033[0m'
 

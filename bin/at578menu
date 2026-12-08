@@ -123,6 +123,7 @@ IFS= read -r -t 10 line <&3
 case "$line" in *1*) CHK=1 ;; esac
 
 POWERS=(Low Mid High Turbo)
+SPKNAMES=("Hand mic" "Internal" "Both")   # P SPKMODE 0/1/2
 
 # Per-side state, index 0 = A, 1 = B
 read_side() {  # index letter
@@ -146,6 +147,7 @@ refresh() {
     rq v; ACT=${VALS[0]:-VFOA}
     if [ "$ACT" = VFOB ]; then AI=1; else AI=0; fi
     rq "$(v l "${ACT#VFO}" AF)"; VOL=$(rnd "${VALS[0]:-0}" 8)
+    rq "p SPKMODE"; SPK=; [ "$RC" = 0 ] && SPK=${SPKNAMES[${VALS[0]}]}
     OK=(0 0)
     if [ "$CHK" = 1 ]; then
         read_side 0 A
@@ -207,7 +209,8 @@ draw() {
     row "Squelch"     6 sql
     echo " -------------------------------------------------------------------"
     printf " [1] Switch active VFO      [7] Volume: %s (both VFOs)\n" "$vol"
-    echo " [r] Refresh                [q] Quit"
+    printf " [r] Refresh                [8] Speaker: %s\n" "${SPK:-?}"
+    echo "                            [q] Quit"
     [ -n "$MSG" ] && printf "\n %s\n" "$MSG"
     MSG=
 }
@@ -286,6 +289,14 @@ while true; do
                               "Volume -> $REPLY" ;;
                 "") ;;
                 *) MSG="Choose 0-8" ;;
+            esac ;;
+        8)  ask "Speaker output 1=Both 2=Hand mic 3=Internal:"
+            case "$REPLY" in
+                1) setcmd "P SPKMODE 2" "Speaker -> Both" ;;
+                2) setcmd "P SPKMODE 0" "Speaker -> Hand mic" ;;
+                3) setcmd "P SPKMODE 1" "Speaker -> Internal" ;;
+                "") ;;
+                *) MSG="Choose 1-3" ;;
             esac ;;
         q|Q) clear; exit 0 ;;
         *) ;;
