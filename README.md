@@ -103,8 +103,9 @@ only used together with AT-D578 rigctld.
 
 **AT-D578 Radio Control:** while the active radio uses AT-D578 rigctld, the main screen's link table has an
 **AT-D578** link. It opens a terminal control panel (`at578menu`) for the active VFO: VFO/channel mode, frequency
-or channel number, TX power, bandwidth, squelch, volume and speaker output (hand mic, internal or both), and a
-key to swap VFOs. It works through the
+or channel number, TX power, bandwidth, squelch, volume and speaker output (hand mic, internal or both), repeater
+offset (e.g. `+5`, `-0.6` MHz or simplex), CTCSS/DCS tones, and a key to swap VFOs. Offset and tones are stored
+in the channel, so the radio only lets you change them in VFO mode. It works through the
 running rigctld, so it can stay open next to Direwolf, Pat or WSJT-X. If rigctld isn't running, it starts its own
 on the radio's serial port and stops it when you quit. Frequency, channel and settings changes need commode = 1.
 Both VFOs are shown side by side: the menu turns on VFO arguments for its own connection only, so rigctld runs

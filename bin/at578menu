@@ -142,11 +142,27 @@ read_side() {  # index letter
         rq "$(v l "$s" CHNAME)"; NAME[$i]=${VALS[0]}
         rq "$(v e "$s")";        [ "$RC" = 0 ] && CHAN[$i]=${VALS[0]}
     fi
-    rq "$(v r "$s")";          SHIFT[$i]=${VALS[0]:-None}
-    rq "$(v o "$s")";          OFFS[$i]=${VALS[0]:-0}
+    # TXOFFSET (signed Hz) reads either side without switching the radio's
+    # VFO; plain r/o on the other side would. Older builds lack it.
+    rq "$(v l "$s" TXOFFSET)"
+    if [ "$RC" = 0 ]; then
+        case "${VALS[0]}" in
+            0|"") SHIFT[$i]=None; OFFS[$i]=0 ;;
+            -*)   SHIFT[$i]=-; OFFS[$i]=${VALS[0]#-} ;;
+            *)    SHIFT[$i]=+; OFFS[$i]=${VALS[0]} ;;
+        esac
+    else
+        rq "$(v r "$s")";      SHIFT[$i]=${VALS[0]:-None}
+        rq "$(v o "$s")";      OFFS[$i]=${VALS[0]:-0}
+    fi
     rq "$(v l "$s" RFPOWER)";  PWR[$i]=$(rnd "${VALS[0]:-0}" 3)
     rq "$(v m "$s")";          BW[$i]=${VALS[1]:-0}
     rq "$(v l "$s" SQL)";      SQL[$i]=$(rnd "${VALS[0]:-0}" 5)
+    # tones: CTCSS in 0.1 Hz, DCS as code; 0 = off / other type
+    rq "$(v c "$s")";               TXC[$i]=${VALS[0]:-0}
+    rq "$(v '\get_ctcss_sql' "$s")"; RXC[$i]=${VALS[0]:-0}
+    rq "$(v d "$s")";               TXD[$i]=${VALS[0]:-0}
+    rq "$(v '\get_dcs_sql' "$s")";   RXD[$i]=${VALS[0]:-0}
     OK[$i]=1
 }
 
@@ -162,6 +178,13 @@ refresh() {
     else
         read_side "$AI" "${ACT#VFO}"
     fi
+}
+
+# "CTCSS 100.0", "DCS 023" or "Off" from a CTCSS value (0.1 Hz) and DCS code
+tonetext() {
+    if [ "${1:-0}" != 0 ]; then awk -v t="$1" 'BEGIN { printf "CTCSS %.1f\n", t / 10 }'
+    elif [ "${2:-0}" != 0 ]; then printf "DCS %03d\n" "$2"
+    else echo Off; fi
 }
 
 # Text of one cell for side i, row r
@@ -180,6 +203,8 @@ cell() {
                    +|-) echo "${SHIFT[$i]}$(mhz "${OFFS[$i]}") MHz" ;;
                    *) echo "simplex" ;;
                esac ;;
+        txtone) tonetext "${TXC[$i]}" "${TXD[$i]}" ;;
+        rxtone) tonetext "${RXC[$i]}" "${RXD[$i]}" ;;
         pwr)   echo "${POWERS[${PWR[$i]}]:-?}" ;;
         bw)    if [ "${BW[$i]}" -ge 20000 ] 2>/dev/null; then echo Wide; else echo Narrow; fi ;;
         sql)   if [ "${SQL[$i]}" = 0 ]; then echo Off; else echo "Level ${SQL[$i]}"; fi ;;
@@ -210,7 +235,9 @@ draw() {
     row "Mode"        2 mode
     if [ "${MODE[$AI]}" = 1 ]; then row "Frequency" 3 name; else row "Channel" 3 name; fi
     row ""            "" freq
-    row "Offset"      "" offs
+    row "Offset"      9 offs
+    row "Tone TX"     0 txtone
+    row "Tone RX"     "" rxtone
     row "TX power"    4 pwr
     row "Bandwidth"   5 bw
     row "Squelch"     6 sql
@@ -296,6 +323,55 @@ while true; do
                               "Volume -> $REPLY" ;;
                 "") ;;
                 *) MSG="Choose 0-8" ;;
+            esac ;;
+        9)  ask "VFO $S offset: + or - and MHz (e.g. +5, -0.6), s = simplex:"
+            case "$REPLY" in
+                "") ;;
+                s|S|0) setcmd "$(v R "$S" "None")" "VFO $S -> simplex" ;;
+                [+-]*)
+                    dir=${REPLY:0:1}
+                    hz=$(awk -v m="${REPLY:1}" 'BEGIN { if (m + 0 > 0) printf "%.0f", m * 1e6 }')
+                    if [ -z "$hz" ]; then MSG="Not an offset: $REPLY"
+                    else
+                        rq "$(v O "$S" "$hz")"
+                        if [ "$RC" = 0 ]; then
+                            setcmd "$(v R "$S" "$dir")" "VFO $S offset -> $dir$(mhz "$hz") MHz"
+                        else MSG="VFO $S offset: $(errtext "$RC")"; fi
+                    fi ;;
+                *) MSG="Use +MHz, -MHz or s" ;;
+            esac ;;
+        0)  ask "VFO $S tone: c = CTCSS, d = DCS, o = off:"
+            case "$REPLY" in
+                "") ;;
+                o|O)
+                    rq "$(v C "$S" 0)"
+                    if [ "$RC" = 0 ]; then setcmd "$(v '\set_ctcss_sql' "$S" 0)" "VFO $S tones -> off"
+                    else MSG="VFO $S tones: $(errtext "$RC")"; fi ;;
+                c|C)
+                    ask "TX CTCSS Hz (e.g. 100.0):"; tx=$REPLY
+                    [ -z "$tx" ] && continue
+                    ask "RX CTCSS Hz (blank = same as TX, 0 = none):"; rx=${REPLY:-$tx}
+                    t=$(awk -v h="$tx" 'BEGIN { if (h + 0 > 0) printf "%.0f", h * 10 }')
+                    r=$(awk -v h="$rx" 'BEGIN { printf "%.0f", h * 10 }')
+                    if [ -z "$t" ]; then MSG="Not a tone: $tx"
+                    else
+                        rq "$(v C "$S" "$t")"
+                        if [ "$RC" = 0 ]; then
+                            setcmd "$(v '\set_ctcss_sql' "$S" "$r")" "VFO $S CTCSS -> TX $tx / RX $([ "$r" = 0 ] && echo none || echo "$rx")"
+                        elif [ "$RC" = -1 ]; then MSG="$tx Hz is not a standard CTCSS tone"
+                        else MSG="VFO $S CTCSS: $(errtext "$RC")"; fi
+                    fi ;;
+                d|D)
+                    ask "TX DCS code (e.g. 023):"; tx=$REPLY
+                    [ -z "$tx" ] && continue
+                    ask "RX DCS code (blank = same as TX, 0 = none):"; rx=${REPLY:-$tx}
+                    case "$tx$rx" in *[!0-7]*) MSG="DCS codes use digits 0-7"; continue ;; esac
+                    rq "$(v D "$S" "$((10#$tx))")"
+                    if [ "$RC" = 0 ]; then
+                        setcmd "$(v '\set_dcs_sql' "$S" "$((10#$rx))")" "VFO $S DCS -> TX $tx / RX $([ "$((10#$rx))" = 0 ] && echo none || echo "$rx")"
+                    elif [ "$RC" = -1 ]; then MSG="$tx is not a valid DCS code"
+                    else MSG="VFO $S DCS: $(errtext "$RC")"; fi ;;
+                *) MSG="Choose c, d or o" ;;
             esac ;;
         8)  ask "Speaker output 1=Both 2=Hand mic 3=Internal:"
             case "$REPLY" in
