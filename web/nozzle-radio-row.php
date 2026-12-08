@@ -26,6 +26,12 @@ $nr_radio = $nr_pf ? nr_value($nr_pf, 'NAME') : '';
 
 $nr_h = fn($v, $empty) => htmlspecialchars($v !== '' ? $v : $empty);
 
+// extra tool links for the link table (nozzle-mods.js moves them there): AT-D578 control panel while the
+// active radio uses the AT-D578 rigctld
+$nr_addlinks = '';
+if ($nr_pf && in_array('atd578_rigctld', explode(',', nr_value($nr_pf, 'TWEAKS')), true) && file_exists('/usr/local/bin/at578menu'))
+  $nr_addlinks .= '<a class="nr-addlink" href="/nozzle-at578.php" target="at578" title="AT-D578 Radio Control"><strong>AT-D578</strong></a>';
+
 // rigctld: state, and the command it runs (program name without its path)
 $nr_state = trim(shell_exec('systemctl is-active rigctld 2>/dev/null') ?? '');
 // rigctld.service stops with SIGKILL, which systemd records as "failed": that's a normal stop
@@ -75,5 +81,6 @@ echo $nr_rigline
    . '<strong>App Profile</strong>: <font color="#888">saved with the radio profile</font><br>'
    . '<a href="/nozzle-radio.php" target="radio" title="Pick or edit the user and radio profiles">'
    . '<font size="-1">Change profiles</font></a>'
+   . ($nr_addlinks !== '' ? '<span hidden>' . $nr_addlinks . '</span>' : '')
    . '</div></td></tr>'
    . '<script src="/nozzle-mods.js"></script>';

@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# at578menu - terminal control panel for the AnyTone AT-D578 (Hamlib model 37001)
+#
+# Talks to rigctld. If one is already listening (RIGCTLD_HOST:RIGCTLD_PORT),
+# the menu uses it, so it can run next to Direwolf/WSJT-X/etc. without
+# fighting over the serial port. Otherwise it starts a private rigctld on
+# 127.0.0.1 for the session (COM MODE: -C commode=1) and stops it on exit.
+#
+# Both VFO columns need rigctld to run with --vfo; against a shared rigctld
+# without it, only the active VFO's column can be shown.
+#
+# Environment:
+#   RIGCTLD_HOST   default 127.0.0.1
+#   RIGCTLD_PORT   default 4532
+#   AT578_PORT     serial device for the private rigctld
+#                  (default /dev/ttyUSB0, macOS: first /dev/cu.usbserial-*)
+#   RIGCTLD        rigctld binary (default: rigctld in PATH)
+
+RIGCTLD_HOST=${RIGCTLD_HOST:-127.0.0.1}
+RIGCTLD_PORT=${RIGCTLD_PORT:-4532}
+RIGCTLD=${RIGCTLD:-rigctld}
+PRIV_PORT=4599
+PRIV_PID=
+CHK=0
+MSG=
+W=24   # column width
+
+if [ -z "$AT578_PORT" ]; then
+    AT578_PORT=/dev/ttyUSB0
+    for d in /dev/cu.usbserial-*; do [ -e "$d" ] && { AT578_PORT=$d; break; }; done
+fi
+
+cleanup() {
+    exec 3<&- 2>/dev/null
+    if [ -n "$PRIV_PID" ]; then
+        kill "$PRIV_PID" 2>/dev/null
+        wait "$PRIV_PID" 2>/dev/null
+    fi
+    tput cnorm 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+connect() {  # host port
+    { exec 3<>"/dev/tcp/$1/$2"; } 2>/dev/null
+}
+
+if connect "$RIGCTLD_HOST" "$RIGCTLD_PORT"; then
+    WHERE="rigctld $RIGCTLD_HOST:$RIGCTLD_PORT"
+else
+    if [ ! -e "$AT578_PORT" ]; then
+        echo "No rigctld on $RIGCTLD_HOST:$RIGCTLD_PORT and no radio at $AT578_PORT." >&2
+        echo "Set AT578_PORT to the radio's serial device." >&2
+        exit 1
+    fi
+    # pick a free local port (another menu may already own one)
+    while connect 127.0.0.1 "$PRIV_PORT"; do
+        exec 3<&-
+        PRIV_PORT=$((PRIV_PORT + 1))
+    done
+    "$RIGCTLD" -m 37001 -r "$AT578_PORT" -C commode=1 --vfo \
+        -T 127.0.0.1 -t "$PRIV_PORT" >/dev/null 2>&1 &
+    PRIV_PID=$!
+    echo "Opening the radio on $AT578_PORT ..."
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        sleep 1
+        connect 127.0.0.1 "$PRIV_PORT" && break
+        kill -0 "$PRIV_PID" 2>/dev/null || break
+    done
+    if ! { true >&3; } 2>/dev/null; then
+        echo "Could not start rigctld for $AT578_PORT." >&2
+        exit 1
+    fi
+    WHERE="$AT578_PORT"
+fi
+
+# Send one command with the extended response protocol.
+# Sets VALS (array of values, "Key: " prefixes removed) and RC (RPRT code).
+rq() {
+    local line first=1
+    VALS=()
+    RC=-1
+    printf '+%s\n' "$1" >&3 || { RC=-99; return; }
+    while IFS= read -r -t 10 line <&3; do
+        line=${line%$'\r'}
+        case "$line" in
+            RPRT*) RC=${line#RPRT }; return ;;
+        esac
+        if [ $first = 1 ]; then first=0; continue; fi   # "get_xxx:" header
+        case "$1" in
+            "l "*) VALS+=("$line") ;;                     # bare level value
+            *) VALS+=("${line#*: }") ;;
+        esac
+    done
+    RC=-98   # timeout
+}
+
+# Build a command for a VFO ("A"/"B"); without --vfo only the current one
+v() {  # cmd vfo [args]
+    if [ "$CHK" = 1 ]; then echo "$1 VFO$2${3:+ $3}"; else echo "$1${3:+ $3}"; fi
+}
+
+errtext() {
+    case "$1" in
+        -11) echo "not available - the VFO is in channel mode, switch it to VFO mode first" ;;
+        -98|-1) echo "no reply from the radio" ;;
+        -99) echo "connection to rigctld lost" ;;
+        *) echo "rig error $1" ;;
+    esac
+}
+
+setcmd() {  # command, label
+    rq "$1"
+    if [ "$RC" = 0 ]; then MSG="$2"; else MSG="$2: $(errtext "$RC")"; fi
+}
+
+rnd() { awk -v x="$1" -v m="$2" 'BEGIN { printf "%d", x * m + 0.5 }'; }
+mhz() { awk -v f="$1" 'BEGIN { printf "%.4f", f / 1e6 }'; }
+
+# ChkVFO has no RPRT line
+printf '\\chk_vfo\n' >&3
+IFS= read -r -t 10 line <&3
+case "$line" in *1*) CHK=1 ;; esac
+
+POWERS=(Low Mid High Turbo)
+
+# Per-side state, index 0 = A, 1 = B
+read_side() {  # index letter
+    local i=$1 s=$2
+    rq "$(v l "$s" VFOMODE)";  MODE[$i]=${VALS[0]:-?}
+    rq "$(v f "$s")";          FREQ[$i]=${VALS[0]:-0}
+    NAME[$i]=; CHAN[$i]=
+    if [ "${MODE[$i]}" = 0 ]; then
+        rq "$(v l "$s" CHNAME)"; NAME[$i]=${VALS[0]}
+        rq "$(v e "$s")";        [ "$RC" = 0 ] && CHAN[$i]=${VALS[0]}
+    fi
+    rq "$(v r "$s")";          SHIFT[$i]=${VALS[0]:-None}
+    rq "$(v o "$s")";          OFFS[$i]=${VALS[0]:-0}
+    rq "$(v l "$s" RFPOWER)";  PWR[$i]=$(rnd "${VALS[0]:-0}" 3)
+    rq "$(v m "$s")";          BW[$i]=${VALS[1]:-0}
+    rq "$(v l "$s" SQL)";      SQL[$i]=$(rnd "${VALS[0]:-0}" 5)
+    OK[$i]=1
+}
+
+refresh() {
+    rq v; ACT=${VALS[0]:-VFOA}
+    if [ "$ACT" = VFOB ]; then AI=1; else AI=0; fi
+    rq "$(v l "${ACT#VFO}" AF)"; VOL=$(rnd "${VALS[0]:-0}" 8)
+    OK=(0 0)
+    if [ "$CHK" = 1 ]; then
+        read_side 0 A
+        read_side 1 B
+    else
+        read_side "$AI" "${ACT#VFO}"
+    fi
+}
+
+# Text of one cell for side i, row r
+cell() {
+    local i=$1 r=$2
+    if [ "${OK[$i]}" != 1 ]; then
+        [ "$r" = mode ] && echo "(needs rigctld --vfo)"
+        return
+    fi
+    case "$r" in
+        mode)  if [ "${MODE[$i]}" = 1 ]; then echo VFO; else echo Channel; fi ;;
+        name)  if [ "${MODE[$i]}" = 1 ]; then echo "$(mhz "${FREQ[$i]}") MHz"
+               else echo "${CHAN[$i]:+CH ${CHAN[$i]}  }${NAME[$i]}"; fi ;;
+        freq)  [ "${MODE[$i]}" = 1 ] || echo "$(mhz "${FREQ[$i]}") MHz" ;;
+        offs)  case "${SHIFT[$i]}" in
+                   +|-) echo "${SHIFT[$i]}$(mhz "${OFFS[$i]}") MHz" ;;
+                   *) echo "simplex" ;;
+               esac ;;
+        pwr)   echo "${POWERS[${PWR[$i]}]:-?}" ;;
+        bw)    if [ "${BW[$i]}" -ge 20000 ] 2>/dev/null; then echo Wide; else echo Narrow; fi ;;
+        sql)   if [ "${SQL[$i]}" = 0 ]; then echo Off; else echo "Level ${SQL[$i]}"; fi ;;
+    esac
+}
+
+# One row: label, key (shown on the active column), row id
+row() {
+    local label=$1 key=$2 r=$3 a b ka kb
+    a=$(cell 0 "$r"); b=$(cell 1 "$r")
+    ka="    "; kb="    "
+    if [ -n "$key" ]; then
+        if [ "$AI" = 0 ]; then ka="[$key] "; else kb="[$key] "; fi
+    fi
+    printf " %-12s %s%-${W}s %s%-${W}s\n" "$label" "$ka" "$a" "$kb" "$b"
+}
+
+draw() {
+    local ha="" hb="" vol
+    if [ "$AI" = 0 ]; then ha="*ACTIVE*"; else hb="*ACTIVE*"; fi
+    if [ "$VOL" = 0 ]; then vol=Indoor; else vol="Level $VOL"; fi
+    clear
+    printf " AT-D578 control%*s\n" 50 "$WHERE"
+    echo " -------------------------------------------------------------------"
+    printf " %-12s     %-${W}s     %-${W}s\n" "" "$ha" "$hb"
+    printf " %-12s     %-${W}s     %-${W}s\n" "" "VFO A" "VFO B"
+    echo
+    row "Mode"        2 mode
+    if [ "${MODE[$AI]}" = 1 ]; then row "Frequency" 3 name; else row "Channel" 3 name; fi
+    row ""            "" freq
+    row "Offset"      "" offs
+    row "TX power"    4 pwr
+    row "Bandwidth"   5 bw
+    row "Squelch"     6 sql
+    echo " -------------------------------------------------------------------"
+    printf " [1] Switch active VFO      [7] Volume: %s (both VFOs)\n" "$vol"
+    echo " [r] Refresh                [q] Quit"
+    [ -n "$MSG" ] && printf "\n %s\n" "$MSG"
+    MSG=
+}
+
+ask() {  # prompt -> REPLY
+    tput cnorm 2>/dev/null
+    printf "\n %s " "$1"
+    read -r REPLY
+}
+
+# Jump the active VFO to channel $1; the radio refuses numbers that are
+# not programmed in the current zone and the VFO stays where it was.
+goto_channel() {
+    case "$1" in
+        "") return ;;
+        *[!0-9]*) MSG="Not a channel number: $1"; return ;;
+    esac
+    rq "$(v E "$S" "$((10#$1))")"
+    case "$RC" in
+        0)  MSG="VFO $S -> channel $((10#$1))" ;;
+        -1) MSG="No channel $((10#$1)) in this zone - VFO $S stays on ${CHAN[$AI]:+CH ${CHAN[$AI]} }${NAME[$AI]}" ;;
+        *)  MSG="Channel $1: $(errtext "$RC")" ;;
+    esac
+}
+
+while true; do
+    refresh
+    if [ "$RC" = -99 ]; then echo "Connection to rigctld lost." >&2; exit 1; fi
+    draw
+    tput civis 2>/dev/null
+    key=
+    read -rsn1 -t 5 key
+    S=${ACT#VFO}
+    case "$key" in
+        1)  if [ "$ACT" = VFOA ]; then setcmd "V VFOB" "Active VFO -> B"
+            else setcmd "V VFOA" "Active VFO -> A"; fi ;;
+        2)  if [ "${MODE[$AI]}" = 1 ]; then setcmd "$(v L "$S" "VFOMODE 0")" "VFO $S -> channel mode"
+            else
+                ask "VFO $S channel number, v = VFO mode (blank = cancel):"
+                case "$REPLY" in
+                    v|V) setcmd "$(v L "$S" "VFOMODE 1")" "VFO $S -> VFO mode" ;;
+                    *) goto_channel "$REPLY" ;;
+                esac
+            fi ;;
+        3)  if [ "${MODE[$AI]}" != 1 ]; then
+                ask "VFO $S channel number (blank = cancel):"
+                goto_channel "$REPLY"
+            else
+                ask "VFO $S frequency in MHz (blank = cancel):"
+                if [ -n "$REPLY" ]; then
+                    hz=$(awk -v m="$REPLY" 'BEGIN { if (m + 0 > 0) printf "%.0f", m * 1e6 }')
+                    if [ -n "$hz" ]; then setcmd "$(v F "$S" "$hz")" "VFO $S frequency -> $(mhz "$hz") MHz"
+                    else MSG="Not a frequency: $REPLY"; fi
+                fi
+            fi ;;
+        4)  ask "VFO $S TX power 1=Low 2=Mid 3=High 4=Turbo:"
+            case "$REPLY" in
+                [1-4]) p=$((REPLY - 1))
+                       setcmd "$(v L "$S" "RFPOWER $(awk -v p=$p 'BEGIN { printf "%.4f", p / 3 }')")" \
+                              "VFO $S TX power -> ${POWERS[$p]}" ;;
+                "") ;;
+                *) MSG="Choose 1-4" ;;
+            esac ;;
+        5)  if [ "${BW[$AI]}" -ge 20000 ] 2>/dev/null; then setcmd "$(v M "$S" "FM 12500")" "VFO $S bandwidth -> Narrow"
+            else setcmd "$(v M "$S" "FM 25000")" "VFO $S bandwidth -> Wide"; fi ;;
+        6)  ask "VFO $S squelch 0=Off, 1-5:"
+            case "$REPLY" in
+                [0-5]) setcmd "$(v L "$S" "SQL $(awk -v n="$REPLY" 'BEGIN { printf "%.4f", n / 5 }')")" \
+                              "VFO $S squelch -> $REPLY" ;;
+                "") ;;
+                *) MSG="Choose 0-5" ;;
+            esac ;;
+        7)  ask "Volume 0=Indoor, 1-8:"
+            case "$REPLY" in
+                [0-8]) setcmd "$(v L "$S" "AF $(awk -v n="$REPLY" 'BEGIN { printf "%.4f", n / 8 }')")" \
+                              "Volume -> $REPLY" ;;
+                "") ;;
+                *) MSG="Choose 0-8" ;;
+            esac ;;
+        q|Q) clear; exit 0 ;;
+        *) ;;
+    esac
+done

@@ -57,6 +57,8 @@
 
     // re-flow what's left of the link table into rows of three, above the profile box
     var keep = links.filter(function (a) { return used.indexOf(a) < 0; });
+    // our own tool links (nozzle-radio-row.php), e.g. AT-D578 Radio Control
+    linkTable.querySelectorAll('a.nr-addlink').forEach(function (a) { keep.push(a); });
     var profileRow = linkTable.querySelector('.nr-profile');
     profileRow = profileRow && profileRow.closest('tr');
     var rigRow = linkTable.querySelector('tr.nr-rigctld');

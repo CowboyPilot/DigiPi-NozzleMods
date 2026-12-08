@@ -44,9 +44,9 @@ XARA_BINS="xara xara-keygen xara-monitor"
 # AT-D578 backend (Hamlib/Hamlib#2088, not in DigiPi's 4.7.2). Installed next to the stock rigctld,
 # which stays; a radio profile's "AT-D578 rigctld" tweak points rigctld.service at it.
 # Pinned: bump commit and checksum together.
-ATD578_COMMIT="d4dbace2b"
+ATD578_COMMIT="e98f0444e"
 ATD578_URL="https://github.com/CowboyPilot/Hamlib/releases/download/rigctld-atd578-${ATD578_COMMIT:0:7}/rigctld-atd578-armhf-trixie-${ATD578_COMMIT}.tar.xz"
-ATD578_SHA256="57f6716aaa18ca4461257548dbbe1f3112efbf1bbcf751ba98c8ed091c469acf"
+ATD578_SHA256="b78e5cb1671c15e1931ee4ff425b9b9a297bdfc3525bdfb127410819f5c32796"
 
 RED='\033[1;31m'; GREEN='\033[1;32m'; YELLOW='\033[1;33m'; BLUE='\033[1;34m'; NC='\033[0m'
 
@@ -209,6 +209,7 @@ install_radio_profiles() {
   install_file "${SCRIPT_DIR}/web/nozzle-radio-row.php" /var/www/html/nozzle-radio-row.php
   install_file "${SCRIPT_DIR}/web/nozzle-mods.js" /var/www/html/nozzle-mods.js
   install_file "${SCRIPT_DIR}/web/nozzle-rigctld.php" /var/www/html/nozzle-rigctld.php
+  install_file "${SCRIPT_DIR}/web/nozzle-at578.php" /var/www/html/nozzle-at578.php
 
   # Mixer levels belong to the radio profile: WirePlumber (JS8Call) must not reset the card's
   # mixer, and alsa-restore must not store the live levels at shutdown
@@ -307,6 +308,8 @@ install_xara() {
 
 install_atd578_rigctld() {
   print_header "AnyTone AT-D578 rigctld"
+  # terminal control panel (main screen link "AT-D578" while a profile uses the AT-D578 rigctld)
+  install_file "${SCRIPT_DIR}/bin/at578menu" /usr/local/bin/at578menu 755
   # Direwolf modes start rigctld when a profile sends their PTT through it (see system/direwolf-rigctld.conf)
   local m
   for m in $DIREWOLF_MODES; do
