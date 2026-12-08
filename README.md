@@ -10,10 +10,11 @@ On the DigiPi, open a terminal as user `pi` (SSH, or the Shell link on the DigiP
 curl -fsSL https://raw.githubusercontent.com/CowboyPilot/DigiPi-NozzleMods/main/install-nozzlemod.sh | bash
 ```
 
-The installer makes the filesystem writable (`sudo remount`) itself, backs up every DigiPi file before changing
-it, and reboots at the end, which returns the filesystem to read-only. Stop any running mode first. Run the same
-line again later to update. The new web server setting takes effect at that reboot (with `--no-reboot`, the web
-server restarts a few seconds after the installer ends, which closes the Shell page).
+The installer makes the filesystem writable (`sudo remount`) itself and backs up every DigiPi file before changing
+it. Stop any running mode first. At the end it lists what was installed (and anything that couldn't be, such as a
+download that failed) and asks you to press a key to restart DigiPi. The restart returns the filesystem to
+read-only and starts everything fresh; it also closes the Shell page or SSH session, so open the DigiPi web page
+again a minute or two later. Run the same line again later to update.
 
 On a DigiPi that hasn't been set up yet, the main screen then says **NozzleMods installed**, and offers
 **Restore from Backup** next to DigiPi's **Initialize** link (see [Backup and restore](#backup-and-restore)).
@@ -25,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/CowboyPilot/DigiPi-NozzleMods/main/
 ```
 
 That restores every DigiPi file the installer changed and undoes the radio tweaks; your profiles stay in
-`~/NozzleMods/radio`. Add `--no-reboot` to either command to reboot later yourself.
+`~/NozzleMods/radio`. It also ends with a summary and a restart.
 
 ## User and radio profiles
 

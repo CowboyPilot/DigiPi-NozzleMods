@@ -10,7 +10,8 @@
 # or from a copy of the repo:
 #   ./install-nozzlemod.sh            install / update
 #   ./install-nozzlemod.sh --uninstall restore every file this script replaced
-#   add --no-reboot to skip the reboot at the end
+# Both end with a summary and restart DigiPi when a key is pressed: that returns the filesystem to
+# read-only and loads everything fresh (and it closes the web Shell page, which runs inside lighttpd).
 #
 # DigiPi notes:
 #   - The root filesystem is read-only by default. We run `sudo remount` to
@@ -55,6 +56,11 @@ print_success() { echo -e "${GREEN}✓ $1${NC}"; }
 print_error()   { echo -e "${RED}✗ $1${NC}"; }
 print_warning() { echo -e "${YELLOW}! $1${NC}"; }
 print_info()    { echo -e "${BLUE}→ $1${NC}"; }
+
+# Summary shown at the end, just before the restart
+STATUS=()
+status_ok()   { STATUS+=("${GREEN}✓ $1${NC}"); }
+status_warn() { STATUS+=("${YELLOW}! $1${NC}"); }
 
 ################################################################################
 # Checks
@@ -129,23 +135,24 @@ uninstall() {
   fi
   # App Persistence: the cleanup above turned the mailbox watchers off; this saves once more and stops
   sudo systemctl disable --now nozzle-pat-mail-shutdown.service >/dev/null 2>&1 || true
+  local nrest=0 nrem=0
   while read -r dst; do
     if [[ -e "${BACKUP_DIR}${dst}" ]]; then
-      sudo cp -a "${BACKUP_DIR}${dst}" "$dst"; print_success "Restored $dst"
+      sudo cp -a "${BACKUP_DIR}${dst}" "$dst"; print_success "Restored $dst"; nrest=$((nrest + 1))
     else
-      sudo rm -f "$dst"; print_success "Removed $dst"
+      sudo rm -f "$dst"; print_success "Removed $dst"; nrem=$((nrem + 1))
     fi
   done < "$MANIFEST"
+  status_ok "Put back $nrest DigiPi files and removed $nrem NozzleMods files (Xara, AT-D578 rigctld, pages, settings)"
   # folders we made for the WirePlumber setting and the alsa-restore drop-in (only if empty)
   sudo rmdir "$(dirname "$WP_CONF")" "$(dirname "$ALSA_DROPIN")" "$(dirname "$PAT_DROPIN")" /etc/wireplumber 2>/dev/null || true
   local m; for m in $XARA_MODES $DIREWOLF_MODES; do sudo rmdir "/etc/systemd/system/${m}.service.d" 2>/dev/null || true; done
   sudo systemctl daemon-reload
-  RESTART_WEB=1
   rm -rf "$BACKUP_DIR"
   print_success "NozzleMods removed."
   if [[ -d "${NOZZLE_DIR}/radio/profiles" ]]; then
-    print_info "Your profiles are kept in ${NOZZLE_DIR}/radio (used again if you reinstall)."
-    print_info "They hold your passwords: to remove them too, run: sudo remount; rm -rf ${NOZZLE_DIR}"
+    status_ok "Your profiles are kept in ${NOZZLE_DIR}/radio (used again if you reinstall)"
+    status_warn "They hold your passwords: to remove them too, run: sudo remount; rm -rf ${NOZZLE_DIR}"
   fi
 }
 
@@ -216,12 +223,11 @@ install_radio_profiles() {
   # lighttpd: request/reply bodies over 64 KB (profile backups) go to temp files: put them on the RAM disk
   install_file "${SCRIPT_DIR}/system/lighttpd-nozzlemods.conf" /etc/lighttpd/conf-enabled/99-nozzlemods.conf
   # Not restarted here: the Shell link on the DigiPi page runs inside lighttpd, so restarting it would
-  # kill this installer. finish() reboots, or restarts lighttpd last with --no-reboot.
-  if sudo /usr/sbin/lighttpd -tt -f /etc/lighttpd/lighttpd.conf >/dev/null 2>&1; then
-    RESTART_WEB=1
-  else
+  # kill this installer. It takes effect at the restart at the end.
+  if ! sudo /usr/sbin/lighttpd -tt -f /etc/lighttpd/lighttpd.conf >/dev/null 2>&1; then
     sudo rm -f /etc/lighttpd/conf-enabled/99-nozzlemods.conf
     print_warning "lighttpd didn't accept the upload setting: backups over 64 KB may fail to download or restore"
+    status_warn "Web server setting for large backups not accepted: backups over 64 KB may fail"
   fi
 
   # Mixer levels belong to the radio profile: WirePlumber (JS8Call) must not reset the card's
@@ -244,6 +250,12 @@ install_radio_profiles() {
   sudo "${NOZZLE_DIR}/bin/nozzle-radio" init "${templates:-${radio_dir}/templates}" >/dev/null
   [[ -n "$templates" && "$templates" == /tmp/* ]] && sudo rm -rf "$templates"
   print_success "Profiles ready in ${radio_dir}"
+  if [[ -f /var/cache/digipi/localized.txt ]]; then
+    status_ok "User and radio profiles: \"Change profiles\" and \"Backup / restore\" on the main screen"
+  else
+    status_ok "User and radio profiles ready. DigiPi isn't set up yet: after the restart, use Initialize, or"
+    STATUS+=("  Restore from Backup to bring back profiles saved with NozzleMods")
+  fi
   if [[ $first_time -eq 1 && -f /var/cache/digipi/localized.txt ]]; then
     print_info "Your current DigiPi settings were imported as a user and a radio profile."
     print_info "Radio tweaks and app defaults take effect the next time you save or switch a profile."
@@ -253,11 +265,13 @@ install_radio_profiles() {
   insert_before /var/www/html/index.php 'if \(!file_exists\("/var/cache/digipi/localized.txt"\)\)' \
     "  @include 'nozzle-radio-row.php';  // NozzleMods"
   print_success "Added the Radio link to the main screen"
+  status_ok "Main screen: profile box, rigctld status, mode links"
 
   # Save Configuration also stores the radio's app settings and mixer levels
   insert_before /home/pi/saveconfigs.sh '^echo "Reboot to make filesystem' \
     '[ -x /home/pi/NozzleMods/bin/nozzle-radio ] && sudo /home/pi/NozzleMods/bin/nozzle-radio capture  # NozzleMods'
   print_success "Hooked Save Configuration"
+  status_ok "Save Configuration also saves the radio's app settings"
 }
 
 ################################################################################
@@ -280,22 +294,31 @@ bootstrap() {
   exit "$rc"
 }
 
-# Reboot at the end: it returns the filesystem to read-only and starts everything fresh
-REBOOT=1
-RESTART_WEB=0
+# End: summary, then restart on a key press. The restart returns the filesystem to read-only and
+# loads everything fresh. It also closes the web Shell page (its terminal runs inside lighttpd), which
+# is why nothing restarts lighttpd before this.
 finish() {
-  if [[ $REBOOT -eq 0 ]]; then
-    print_warning "Not rebooting (--no-reboot). Reboot to return the filesystem to read-only."
-    if [[ $RESTART_WEB -eq 1 ]]; then
-      # detached and delayed, so this script ends first even when run from the web Shell page
-      print_info "Restarting the web server in 5 seconds (the web Shell page will disconnect)."
-      sudo systemd-run --quiet --on-active=5 /bin/systemctl restart lighttpd \
-        || print_warning "Couldn't schedule the web server restart: reboot or run: sudo systemctl restart lighttpd"
-    fi
-    return 0
+  local title="$1" line
+  print_header "$title"
+  for line in "${STATUS[@]}"; do echo -e "$line"; done
+  # dev/deploy.sh only (over SSH): no restart, just load the new web server setting
+  if [[ "${NOZZLE_DEV_NO_REBOOT:-}" == 1 ]]; then
+    sudo systemctl restart lighttpd 2>/dev/null || true
+    print_warning "Not restarting (dev). The filesystem stays writable until the next reboot."; return 0
   fi
-  print_info "Rebooting in 10 seconds to finish (Ctrl-C to reboot later yourself)..."
-  sleep 10
+  echo
+  echo "DigiPi now restarts to finish. This puts the SD card back to read-only and starts everything fresh,"
+  echo "so nothing is left running from before. This window (the Shell page or SSH) will disconnect:"
+  echo "open the DigiPi web page again in a minute or two."
+  echo
+  if (: </dev/tty) 2>/dev/null; then       # stdin is the curl pipe: ask the terminal itself
+    echo -ne "${YELLOW}Press any key to restart DigiPi...${NC}"
+    read -rsn1 </dev/tty || true
+    echo
+  else
+    print_info "Restarting in 10 seconds..."; sleep 10
+  fi
+  print_info "Restarting now."
   sudo systemctl reboot
 }
 
@@ -308,15 +331,17 @@ install_xara() {
   done
   local have; have="$(/usr/local/bin/xara --version 2>/dev/null | head -1 || true)"
   if [[ "$have" == "xara ${XARA_VERSION}" ]] && grep -qxF /usr/local/bin/xara "$MANIFEST" 2>/dev/null; then
-    print_success "Xara ${XARA_VERSION} already installed"; return 0
+    print_success "Xara ${XARA_VERSION} already installed"; status_ok "Xara ${XARA_VERSION} (already installed)"; return 0
   fi
   local tmp; tmp="$(mktemp -d /tmp/xara.XXXXXX)"
   print_info "Downloading Xara ${XARA_VERSION}..."
   if ! curl -fsSL -o "${tmp}/xara.tar.xz" "$XARA_URL"; then
-    rm -rf "$tmp"; print_warning "Couldn't download Xara: skipped (run the installer again when online)."; return 0
+    rm -rf "$tmp"; print_warning "Couldn't download Xara: skipped (run the installer again when online)."
+    status_warn "Xara NOT installed: couldn't download it (run the installer again when online)"; return 0
   fi
   if ! echo "${XARA_SHA256}  ${tmp}/xara.tar.xz" | sha256sum -c --quiet - 2>/dev/null; then
-    rm -rf "$tmp"; print_error "Xara download doesn't match its checksum: skipped."; return 0
+    rm -rf "$tmp"; print_error "Xara download doesn't match its checksum: skipped."
+    status_warn "Xara NOT installed: the download didn't match its checksum"; return 0
   fi
   tar -xJf "${tmp}/xara.tar.xz" -C "$tmp"
   local b
@@ -325,6 +350,7 @@ install_xara() {
   done
   rm -rf "$tmp"
   print_success "Installed Xara ${XARA_VERSION}: Xara FM and Xara HF are now on the main screen"
+  status_ok "Xara ${XARA_VERSION}: Xara FM and Xara HF switches on the main screen"
 }
 
 install_atd578_rigctld() {
@@ -339,21 +365,24 @@ install_atd578_rigctld() {
   done
   local have; have="$(/usr/local/bin/rigctld-atd578 --version 2>/dev/null | head -1 || true)"
   if [[ "$have" == *"SHA=${ATD578_COMMIT:0:7}"* ]] && grep -qxF /usr/local/bin/rigctld-atd578 "$MANIFEST" 2>/dev/null; then
-    print_success "AT-D578 rigctld already installed"; return 0
+    print_success "AT-D578 rigctld already installed"; status_ok "AT-D578 rigctld (already installed)"; return 0
   fi
   local tmp; tmp="$(mktemp -d /tmp/atd578.XXXXXX)"
   print_info "Downloading the AT-D578 rigctld..."
   if ! curl -fsSL -o "${tmp}/rigctld.tar.xz" "$ATD578_URL"; then
-    rm -rf "$tmp"; print_warning "Couldn't download the AT-D578 rigctld: skipped (run the installer again when online)."; return 0
+    rm -rf "$tmp"; print_warning "Couldn't download the AT-D578 rigctld: skipped (run the installer again when online)."
+    status_warn "AT-D578 rigctld NOT installed: couldn't download it (run the installer again when online)"; return 0
   fi
   if ! echo "${ATD578_SHA256}  ${tmp}/rigctld.tar.xz" | sha256sum -c --quiet - 2>/dev/null; then
-    rm -rf "$tmp"; print_error "AT-D578 rigctld download doesn't match its checksum: skipped."; return 0
+    rm -rf "$tmp"; print_error "AT-D578 rigctld download doesn't match its checksum: skipped."
+    status_warn "AT-D578 rigctld NOT installed: the download didn't match its checksum"; return 0
   fi
   tar -xJf "${tmp}/rigctld.tar.xz" -C "$tmp"
   install_file "${tmp}/rigctld" /usr/local/bin/rigctld-atd578 755
   install_file "${tmp}/rigctl"  /usr/local/bin/rigctl-atd578 755
   rm -rf "$tmp"
   print_success "Installed the AT-D578 rigctld: turn on \"AT-D578 rigctld\" in an AnyTone radio profile to use it"
+  status_ok "AT-D578 rigctld (turn on \"AT-D578 rigctld\" in an AnyTone radio profile)"
 }
 
 main() {
@@ -362,11 +391,10 @@ main() {
   for a in "$@"; do
     case "$a" in
       --uninstall) do_uninstall=1 ;;
-      --no-reboot) REBOOT=0 ;;
       *) print_error "Unknown option: $a"; exit 1 ;;
     esac
   done
-  if [[ $do_uninstall -eq 1 ]]; then uninstall; finish; exit 0; fi
+  if [[ $do_uninstall -eq 1 ]]; then uninstall; finish "NozzleMods removed"; exit 0; fi
 
   print_header "NozzleMods for DigiPi"
   make_writable
@@ -377,8 +405,7 @@ main() {
   install_atd578_rigctld
 
   sudo systemctl daemon-reload
-  print_success "Install complete. Open the DigiPi web page and use \"Change profiles\" to set up your station."
-  finish
+  finish "NozzleMods installed"
 }
 
 bootstrap "$@"
