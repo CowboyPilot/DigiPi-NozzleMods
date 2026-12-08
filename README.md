@@ -107,7 +107,8 @@ or channel number, TX power, bandwidth, squelch, volume and speaker output (hand
 key to swap VFOs. It works through the
 running rigctld, so it can stay open next to Direwolf, Pat or WSJT-X. If rigctld isn't running, it starts its own
 on the radio's serial port and stops it when you quit. Frequency, channel and settings changes need commode = 1.
-Only the active VFO is shown: showing both would need rigctld's `--vfo` mode, which Pat's PTT doesn't work with.
+Both VFOs are shown side by side: the menu turns on VFO arguments for its own connection only, so rigctld runs
+without `--vfo` (which Pat's PTT doesn't work with) and other apps are unaffected.
 
 Other radios and all the apps keep DigiPi's Hamlib 4.7.2. Uninstalling removes the build and puts everything back.
 

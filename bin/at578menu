@@ -6,8 +6,10 @@
 # fighting over the serial port. Otherwise it starts a private rigctld on
 # 127.0.0.1 for the session (COM MODE: -C commode=1) and stops it on exit.
 #
-# Both VFO columns need rigctld to run with --vfo; against a shared rigctld
-# without it, only the active VFO's column can be shown.
+# The menu turns on VFO arguments for its own connection (\set_vfo_opt 1),
+# so the shared rigctld doesn't need --vfo and other clients are unaffected.
+# A rigctld older than 2026-10 can't do that per client; then only the
+# active VFO's column is shown unless that rigctld runs with --vfo.
 #
 # Environment:
 #   RIGCTLD_HOST   default 127.0.0.1
@@ -117,6 +119,11 @@ setcmd() {  # command, label
 rnd() { awk -v x="$1" -v m="$2" 'BEGIN { printf "%d", x * m + 0.5 }'; }
 mhz() { awk -v f="$1" 'BEGIN { printf "%.4f", f / 1e6 }'; }
 
+# Turn on VFO arguments for this connection only (Hamlib keeps the option
+# per client since 2026-10), so the shared rigctld needs no --vfo.
+# Older rigctld without per-client support: fall back to whatever it has.
+printf '\\set_vfo_opt 1\n' >&3
+IFS= read -r -t 10 line <&3
 # ChkVFO has no RPRT line
 printf '\\chk_vfo\n' >&3
 IFS= read -r -t 10 line <&3
@@ -161,7 +168,7 @@ refresh() {
 cell() {
     local i=$1 r=$2
     if [ "${OK[$i]}" != 1 ]; then
-        [ "$r" = mode ] && echo "(needs rigctld --vfo)"
+        [ "$r" = mode ] && echo "(needs newer rigctld)"
         return
     fi
     case "$r" in
